@@ -2009,6 +2009,11 @@ RULE_DELETE_RETIRED = (
 def _is_retired_endpoint(error: MetaApiError) -> bool:
     return error.code == 100 and "deprecated platform api endpoint" in (error.message or "").lower()
 
+RULE_DELETE_MAY_BE_REFUSED = (
+    "Meta's live API has answered that deleting a feed rule is retired, so the real call is likely to be "
+    "refused and leave the rule in place."
+)
+
 
 @mcp_server.tool()
 @_secrets_masked
@@ -2018,7 +2023,8 @@ async def delete_feed_rule(rule_id: str, dry_run: bool = False) -> dict[str, Any
     rule_id = _require_id(rule_id, "rule_id")
     client = _client()
     previous = await client.get_object(rule_id, fields=RULE_FIELDS)
-    attach(previous=previous)
+    # A rehearsal cannot know whether Meta will accept the delete, so it passes on what is known.
+    attach(previous=previous, warning=RULE_DELETE_MAY_BE_REFUSED)
     try:
         result = await client.delete_object(rule_id)
     except MetaApiError as error:

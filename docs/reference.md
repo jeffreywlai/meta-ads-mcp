@@ -407,6 +407,69 @@ deletes a saved file on this machine.
 All markings live in one table, `meta_ads_mcp/tool_annotations.py`. A new tool
 without an entry fails the tests.
 
+## Rehearsing a change
+
+Every tool that changes something at Meta can be run as a rehearsal first,
+except the three token tools (`exchange_code_for_token`,
+`refresh_to_long_lived_token`, `generate_system_user_token`). No tool asks for
+confirmation by itself: a delete or an activation without a rehearsal happens in
+one call.
+
+There are two kinds.
+
+- **`dry_run=true`** (54 tools): the server builds the request and stops before
+  sending it. Nothing changes. Meta has not checked the request, so a rehearsal
+  that looks right can still be refused when it is sent for real.
+- **`validate_only=true`** (`create_campaign`, `create_ad_set`, `create_ad`,
+  `update_adset`, `update_ad`, `boost_instagram_post`): the request is sent, and
+  Meta checks it without applying it.
+
+What `dry_run` returns on the 42 tools that gained it together (the 12 that
+had it before are listed further down):
+
+- `dry_run: true`, `sent: false`, and `would_send`: the `method`, `path` and
+  `data` of the first request that would change something. `params`, `files`
+  (file names and sizes, never contents) and `host` appear only when the
+  request has them.
+- `previous`: what the tool read before it would have written, where it reads
+  anything. The status tools show the current status, the update tools show the
+  stored values, and the delete tools show the object that would be deleted.
+- `later_requests`: a sentence saying what follows, on the tools that send more
+  than one change (`update_creative` when it adds labels and changes other
+  fields, and the customer-list uploads, which send one request per batch).
+
+Things to know:
+
+- A rehearsal still reads from Meta whatever the tool needs to build its
+  request, such as the account currency or the stored values. It counts against
+  the rate limit like any read.
+- An argument the tool refuses is refused the same way in a rehearsal.
+- When the tool finds there is nothing to send (for example `cancel_ad_study`
+  on a study that has ended), the rehearsal returns the tool's own answer with
+  `would_send: null`.
+- Customer rows are never shown: a rehearsal of `add_audience_users` or
+  `remove_audience_users` shows the schema, the number of rows in the first
+  batch, and under `upload` the totals for the whole upload.
+- Passwords are hidden as they are in the real responses.
+- Five delete tools (`delete_campaign`, `delete_adset`, `delete_ad`,
+  `delete_creative`, `delete_audience`) read the object only in a rehearsal. If
+  that read fails the rehearsal reports the error, while the real delete would
+  still have been sent.
+- `delete_feed_rule` adds a `warning`: Meta's live API has answered that this
+  delete is retired, so the real call is likely to be refused.
+- Read-only mode refuses a write tool even with `dry_run=true`.
+
+The other 12 tools with `dry_run` had it before and keep their own response
+shape: the three `duplicate_` tools, `create_ab_test`,
+`create_ad_creative_from_inputs`, `update_ad_creative_enhancements`,
+`upload_ad_video`, `delete_ad_image`, `set_catalog_access`,
+`batch_update_catalog_products`, `update_feed_rule` and
+`create_product_feed_upload`.
+
+The 42 are enforced in one place: while a rehearsal is on, the function every
+request goes through (`GraphAPIClient.request`) stops anything that is not a
+read. A new write tool without `dry_run` or `validate_only` fails the tests.
+
 ## Local file uploads
 
 Set `META_UPLOAD_DIR` to one folder and put the file there. Five tools read a

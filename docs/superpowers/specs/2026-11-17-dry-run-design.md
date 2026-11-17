@@ -133,23 +133,30 @@ say when it applies.
   that would be set.
 - **Update tools** that already read stored values before writing attach them as
   `previous` in the form their real response uses.
-- **The nine delete tools** (`delete_ad`, `delete_adset`, `delete_campaign`,
-  `delete_creative`, `delete_audience`, `delete_catalog_product`,
-  `delete_product_set`, `delete_product_feed`, `delete_feed_rule`) read nothing
-  today. Under a rehearsal only, each reads the object first and attaches it as
-  `previous`, so the caller sees the name and state of what would be deleted.
-  The fields are a short subset (id, name, status where the object has one, the
-  parent id where it has one) of the fields the matching `get_` or `list_` tool
-  already requests by default, because those are known to be accepted by Meta.
-  The real delete still makes no read.
+- **Five delete tools** (`delete_ad`, `delete_adset`, `delete_campaign`,
+  `delete_creative`, `delete_audience`) read nothing today. Under a rehearsal
+  only, each reads the object first and attaches it as `previous`, so the caller
+  sees the name and state of what would be deleted. The fields are a short
+  subset (id, name, the object's status fields, the parent id where the matching
+  read has one) of the fields the matching `get_` tool already requests by
+  default, because those are known to be accepted by Meta. The real delete still
+  makes no read. If that read fails, the rehearsal raises its error.
+- **The other four delete tools** (`delete_catalog_product`,
+  `delete_product_set`, `delete_product_feed`, `delete_feed_rule`) already read
+  the object before deleting it; they attach that read. `delete_feed_rule` also
+  attaches a `warning`, because Meta's live API has answered that this delete is
+  retired and a rehearsal cannot find that out.
+- Tools attach, next to `previous`, the fields their real response uses to
+  qualify it (for example `previous_unavailable`).
 - No other new reads are added.
 
 ### Secrets and customer data
 
 - `catalog_feeds.py` tools carry `@_secrets_masked`; `rehearsable` goes under
   it, so a feed password in `would_send` is masked the way it is in every other
-  response of those tools. A test proves a feed password and a URL login never
-  appear in a rehearsal.
+  response of those tools. A test proves a feed password and the password of a
+  URL login never appear in a rehearsal. A feed username is shown, as it is in
+  the real responses of those tools.
 - `add_audience_users` and `remove_audience_users` send hashed customer rows.
   `would_send.data` for these must not echo the rows: it shows the schema, the
   number of rows in the batch, and the session fields, and `later_requests` says

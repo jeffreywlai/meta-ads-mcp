@@ -446,6 +446,9 @@ def test_update_product_feed_rehearsal_previous(monkeypatch) -> None:
 )
 def test_delete_rehearsal_attaches_the_read_the_tool_already_makes(monkeypatch, tool, arguments, answers, fields, stored) -> None:
     check = assert_rehearsal_is_truthful(monkeypatch, tool, arguments, answers)
+    # Only the feed-rule delete adds a warning: Meta's live API has answered that it is retired.
+    warning = check.rehearsal.pop("warning", None)
+    assert warning == (catalog_feeds.RULE_DELETE_MAY_BE_REFUSED if tool is catalog_feeds.delete_feed_rule else None)
     assert check.rehearsal == {
         "ok": True,
         "action": tool.__name__,
