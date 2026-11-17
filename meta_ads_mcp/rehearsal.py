@@ -96,6 +96,24 @@ def attach(**fields: Any) -> None:
     state.attached.update(fields)
 
 
+# Fields that authenticate a request. A caller can put one in a tool's params; the real
+# response never shows it, so a rehearsal does not either.
+_AUTH_FIELDS = frozenset({"access_token", "appsecret_proof", "client_secret"})
+_HIDDEN = "[redacted]"
+
+
+def _without_auth_fields(value: Any) -> Any:
+    """A copy with the value of every authentication field, at any depth, replaced."""
+    if isinstance(value, dict):
+        return {
+            key: _HIDDEN if isinstance(key, str) and key.lower() in _AUTH_FIELDS else _without_auth_fields(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_without_auth_fields(item) for item in value]
+    return value
+
+
 def _copied(value: Any) -> Any:
     """A copy of what the tool passed, so a later change to its dict does not change the record."""
     try:
@@ -155,10 +173,10 @@ def guard(
         record: dict[str, Any] = {
             "method": method.upper(),
             "path": endpoint.strip("/"),
-            "data": _copied(data) if data is not None else {},
+            "data": _without_auth_fields(_copied(data)) if data is not None else {},
         }
         if params:
-            record["params"] = _copied(params)
+            record["params"] = _without_auth_fields(_copied(params))
         if files:
             record["files"] = {str(key): _file_summary(value) for key, value in files.items()}
         host = urlsplit(base_url).hostname if base_url else None
@@ -170,7 +188,7 @@ def guard(
 
 def _message(tool_name: str) -> str:
     return (
-        f"Nothing was changed. would_send is the first change request {tool_name} "
+        f"Nothing was changed at Meta. would_send is the first change request {tool_name} "
         "would send for these arguments."
     )
 
@@ -212,11 +230,25 @@ def _finished_without_change(result: Any, state: _Rehearsal) -> Any:
     return marked
 
 
+_MISPLACED_OPTION = (
+    "dry_run and validate_only are options of the tool, not fields Meta reads, so they cannot go inside "
+    "params. Pass dry_run as the tool's own argument. Nothing was sent."
+)
+
+
+def _asks_inside_params(params: Any) -> bool:
+    """Whether a params map carries dry_run or validate_only, which would be sent on to Meta as a field."""
+    return isinstance(params, dict) and any(
+        isinstance(key, str) and key.strip().lower() in {"dry_run", "validate_only"} for key in params
+    )
+
+
 def rehearsable(
     fn: Callable[..., Awaitable[Any]] | None = None,
     *,
     later_requests: str | None = None,
     show: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    params_are_data: bool = False,
 ) -> Any:
     """Make an async tool honour dry_run: with dry_run=True it sends no change and says what it would send.
 
@@ -225,6 +257,10 @@ def rehearsable(
     call. If a rehearsal is already on (one tool calling another), the call runs
     straight through under it. dry_run must be a bool in a direct Python call: any
     other value is refused, so that a value such as "true" cannot send a real change.
+    A dry_run or validate_only key inside the tool's params argument is refused too,
+    whatever dry_run itself says: it would be sent to Meta as a field and the change
+    would be real. params_are_data=True turns that check off for a tool whose params
+    is a map of the caller's own data keys, not of Graph fields.
     """
 
     def decorate(function: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
@@ -248,6 +284,8 @@ def rehearsable(
             dry_run = bound.arguments.get("dry_run", False)
             if not isinstance(dry_run, bool):
                 raise ValidationError("dry_run must be true or false.")
+            if not params_are_data and _asks_inside_params(bound.arguments.get("params")):
+                raise ValidationError(_MISPLACED_OPTION)
             if not dry_run:
                 return await function(*args, **kwargs)
 

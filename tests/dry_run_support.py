@@ -337,7 +337,7 @@ def assert_rehearsal_is_truthful(
     assert rehearsal["dry_run"] is True
     assert rehearsal["sent"] is False
     assert rehearsal["would_send"] == expected
-    assert rehearsal["message"].startswith("Nothing was changed.")
+    assert rehearsal["message"].startswith("Nothing was changed at Meta.")
     assert_no_secrets(rehearsal)
     return RehearsalCheck(
         real_result=real_result,

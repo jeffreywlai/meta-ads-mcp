@@ -162,3 +162,202 @@ def test_the_change_tool_guidance_names_both_rehearsal_options() -> None:
     for name in VALIDATE_ONLY:
         assert name in notes
     assert "happens in one call" in notes
+
+
+# ---- Each guarded tool is exercised, and no tool has another way to send a request. ----
+
+
+def _cases() -> dict[str, tuple]:
+    """One valid call per guarded tool, taken from the four per-area test files."""
+    import importlib
+
+    found: dict[str, tuple] = {}
+    for area in ("execution", "campaigns_creatives", "audiences_experiments", "catalogs"):
+        module = importlib.import_module(f"test_dry_run_{area}")
+        for case in module.CASES:
+            found.setdefault(case[0].__name__, (case[0], case[1], case[2]))
+        for tool in getattr(module, "UPLOAD_TOOLS", []):
+            found.setdefault(tool.__name__, (tool, module.UPLOAD_CASES[0][0], module.UPLOAD_ANSWERS))
+    return found
+
+
+def test_every_guarded_tool_has_a_case_that_runs_it_against_the_http_layer() -> None:
+    """The marker on a tool proves nothing by itself; each guarded tool must also be run.
+
+    The per-area files run every case in CASES for real and as a rehearsal and assert, at
+    the HTTP layer, that the rehearsal sent nothing but reads. This test fails when a tool
+    is guarded but has no such case.
+    """
+    tools = _tools()
+    guarded = {name for name in tools if _goes_through_the_guard(tools[name])}
+    cases = _cases()
+    assert set(cases) == guarded
+    # The function the cases run is the one the server has registered under that name.
+    for name, (function, _arguments, _answers) in cases.items():
+        assert tools[name].fn is function, name
+
+
+def test_only_the_graph_client_can_send_a_request() -> None:
+    """A rehearsal is enforced in GraphAPIClient.request, so nothing else may send.
+
+    No module but graph_api.py may build an HTTP client or import another way to reach
+    the network, and graph_api.py hands requests to httpx in exactly one place.
+    """
+    import ast
+    from pathlib import Path
+
+    import meta_ads_mcp
+
+    senders = {
+        "AsyncClient", "Client", "request", "get", "post", "put", "patch", "delete", "head",
+        "options", "stream", "AsyncHTTPTransport", "HTTPTransport",
+    }
+    other_ways = {"requests", "aiohttp", "urllib3", "socket", "websockets", "http.client", "urllib.request"}
+    package = Path(meta_ads_mcp.__file__).parent
+    problems: list[str] = []
+    for path in sorted(package.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        where = str(path.relative_to(package))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                problems += [f"{where}: import {alias.name}" for alias in node.names if alias.name in other_ways]
+            elif isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                if module in other_ways or any(f"{module}.{alias.name}" in other_ways for alias in node.names):
+                    problems.append(f"{where}: from {module} import ...")
+                if module == "httpx" and where != "graph_api.py":
+                    problems += [f"{where}: from httpx import {alias.name}" for alias in node.names if alias.name in senders]
+            elif (
+                isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "httpx"
+                and node.attr in senders
+                and where != "graph_api.py"
+            ):
+                problems.append(f"{where}: httpx.{node.attr}")
+    assert problems == []
+
+    graph_api = (package / "graph_api.py").read_text(encoding="utf-8")
+    handed_over = [
+        node
+        for node in ast.walk(ast.parse(graph_api))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in {"request", "send", "stream", "post", "put", "patch", "delete"}
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id != "self"
+    ]
+    assert [(node.func.value.id, node.func.attr) for node in handed_over] == [("client", "request")]
+
+
+# ---- dry_run or validate_only inside params is refused, never sent on as a field. ----
+
+
+def _with_params(arguments: dict, extra: dict) -> dict:
+    merged = dict(arguments)
+    merged["params"] = {**(arguments.get("params") or {}), **extra}
+    return merged
+
+
+def _tools_with_graph_params() -> list[str]:
+    tools = _tools()
+    return sorted(
+        name
+        for name in _cases()
+        if "params" in _properties(tools[name]) and name != "create_feed_rule"
+    )
+
+
+@pytest.mark.parametrize("name", _tools_with_graph_params())
+@pytest.mark.parametrize("key", ["dry_run", "validate_only", " Dry_Run "])
+@pytest.mark.parametrize("own_dry_run", [None, False, True])
+def test_a_rehearsal_option_inside_params_is_refused_and_nothing_is_sent(
+    monkeypatch: pytest.MonkeyPatch, name: str, key: str, own_dry_run: bool | None
+) -> None:
+    from dry_run_support import CannedGraph, run_tool
+    from meta_ads_mcp.errors import ValidationError
+
+    tool, arguments, answers = _cases()[name]
+    called = _with_params(arguments, {key: True})
+    if own_dry_run is not None:
+        called["dry_run"] = own_dry_run
+    graph = CannedGraph(monkeypatch, answers)
+    with pytest.raises(ValidationError, match="option of the tool|options of the tool"):
+        run_tool(tool, called)
+    assert graph.http == [], "nothing may be read or sent before the refusal"
+
+
+def test_the_tools_checked_for_params_are_the_ones_expected() -> None:
+    assert len(_tools_with_graph_params()) >= 10
+    assert "create_custom_audience" in _tools_with_graph_params()
+
+
+def test_the_shared_params_merge_refuses_a_rehearsal_option() -> None:
+    from meta_ads_mcp.errors import ValidationError
+    from meta_ads_mcp.graph_payload import merge_graph_payload
+
+    for key in ("dry_run", "validate_only", "DRY_RUN"):
+        with pytest.raises(ValidationError, match="option of the tool"):
+            merge_graph_payload({"name": "x"}, {key: True})
+    assert merge_graph_payload({"name": "x"}, {"description": "y"}) == {"name": "x", "description": "y"}
+
+
+def test_a_feed_rule_may_use_dry_run_as_one_of_its_own_data_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """create_feed_rule's params is a map of the caller's own values, so the key is data there."""
+    from dry_run_support import CannedGraph, run_tool
+
+    tool, arguments, answers = _cases()["create_feed_rule"]
+    graph = CannedGraph(monkeypatch, answers)
+    result = run_tool(tool, {**_with_params(arguments, {"dry_run": "x"}), "dry_run": True})
+    graph.assert_nothing_left()
+    assert result["dry_run"] is True and "dry_run" in str(result["would_send"]["data"])
+
+
+def test_the_exact_call_from_the_review_is_refused_through_the_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    import json
+
+    from dry_run_support import CannedGraph
+
+    graph = CannedGraph(monkeypatch, {"POST act_123/customaudiences": {"id": "456"}})
+    monkeypatch.setenv("META_ACCESS_TOKEN", "test-token")
+    monkeypatch.setenv("META_READ_ONLY", "false")
+
+    async def call() -> None:
+        await mcp_server.call_tool("call_tool", {
+            "tool_name": "create_custom_audience",
+            "arguments": json.dumps({
+                "account_id": "123", "name": "QA preview", "customer_file_source": "USER_PROVIDED_ONLY",
+                "params": {"dry_run": True},
+            }),
+        })
+
+    with pytest.raises(Exception, match="options of the tool"):
+        asyncio.run(call())
+    assert graph.http == []
+
+
+# ---- An authentication field a caller put in params is not shown back. ----
+
+
+@pytest.mark.parametrize("field", ["appsecret_proof", "client_secret"])
+def test_a_rehearsal_hides_an_authentication_field_the_caller_supplied(monkeypatch: pytest.MonkeyPatch, field: str) -> None:
+    from dry_run_support import CannedGraph, run_tool
+    from meta_ads_mcp.tools import audiences
+
+    secret = "ab" * 32
+    arguments = {
+        "account_id": "123", "name": "QA preview", "customer_file_source": "USER_PROVIDED_ONLY",
+        "params": {field: secret, "nested": {field: secret, "list": [{field: secret}]}},
+    }
+    real = CannedGraph(monkeypatch, {"POST act_123/customaudiences": {"id": "456"}})
+    run_tool(audiences.create_custom_audience, arguments)
+    assert real.change_calls()[0].data[field] == secret, "the real request still carries it"
+
+    rehearsed = CannedGraph(monkeypatch, {})
+    result = run_tool(audiences.create_custom_audience, {**arguments, "dry_run": True})
+    rehearsed.assert_nothing_left()
+    assert secret not in str(result)
+    assert result["would_send"]["data"][field] == "[redacted]"
+    assert result["would_send"]["data"]["nested"] == {field: "[redacted]", "list": [{field: "[redacted]"}]}
+    assert result["would_send"]["data"]["name"] == "QA preview"

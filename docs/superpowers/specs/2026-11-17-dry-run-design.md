@@ -168,6 +168,24 @@ say when it applies.
   those decorators working: the implementer reads each and places `rehearsable`
   so that neither the argument-privacy layer nor error scrubbing changes.
 
+### Two rules added after the first review
+
+- **A rehearsal option inside `params` is refused.** `dry_run` or
+  `validate_only` as a key of a tool's `params` map would be sent on to Meta as
+  a field and the change would be real. `rehearsable` refuses it on the 42
+  tools (whatever `dry_run` itself says), and `merge_graph_payload` refuses it
+  for every tool that merges `params` into a Graph request, the 18 older tools
+  included. `create_feed_rule` is exempt (`params_are_data=True`): its `params`
+  is a map of the caller's own data keys. This is a declared contract change.
+- **Authentication fields are not shown back.** The value of `access_token`,
+  `appsecret_proof` or `client_secret`, at any depth of a recorded request's
+  `data` or `params`, is replaced before the request is recorded. The real
+  request is unchanged.
+
+A rehearsal answer that is too large is saved to the export folder like any
+other large answer. That is the behaviour of every tool and is not a change at
+Meta, so it is left as it is and documented.
+
 ### What does not change
 
 - **Read-only mode** still blocks every write tool, including a call with

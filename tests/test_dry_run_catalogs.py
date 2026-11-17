@@ -457,7 +457,7 @@ def test_delete_rehearsal_attaches_the_read_the_tool_already_makes(monkeypatch, 
         "would_send": {"method": "DELETE", "path": "123", "data": {}},
         # Everything stored that the read asked for (the product's custom_number_0 is not asked for).
         "previous": {key: value for key, value in stored.items() if key in _top_level(",".join(fields))},
-        "message": f"Nothing was changed. would_send is the first change request {tool.__name__} would send for these arguments.",
+        "message": f"Nothing was changed at Meta. would_send is the first change request {tool.__name__} would send for these arguments.",
     }
     assert check.rehearsal["previous"] == check.real_result["previous"]
     # One read, the same in the real call and the rehearsal, with the fields the real delete reads.

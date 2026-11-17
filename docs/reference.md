@@ -418,8 +418,8 @@ one call.
 There are two kinds.
 
 - **`dry_run=true`** (54 tools): the server builds the request and stops before
-  sending it. Nothing changes. Meta has not checked the request, so a rehearsal
-  that looks right can still be refused when it is sent for real.
+  sending it. Nothing changes at Meta. Meta has not checked the request, so a
+  rehearsal that looks right can still be refused when it is sent for real.
 - **`validate_only=true`** (`create_campaign`, `create_ad_set`, `create_ad`,
   `update_adset`, `update_ad`, `boost_instagram_post`): the request is sent, and
   Meta checks it without applying it.
@@ -450,7 +450,15 @@ Things to know:
 - Customer rows are never shown: a rehearsal of `add_audience_users` or
   `remove_audience_users` shows the schema, the number of rows in the first
   batch, and under `upload` the totals for the whole upload.
-- Passwords are hidden as they are in the real responses.
+- Passwords are hidden as they are in the real responses, and so is an
+  `access_token`, `appsecret_proof` or `client_secret` given inside `params`.
+- `dry_run` and `validate_only` are arguments of the tool. Inside `params` they
+  are refused, on every write tool whose `params` holds extra Graph fields:
+  Meta has no field of either name, and sending one on would make the change
+  for real.
+- A rehearsal answer that is too large is saved to the export folder like any
+  other large answer (see [Large responses](#large-responses)), which can push
+  out the oldest saved export when the folder is full.
 - Five delete tools (`delete_campaign`, `delete_adset`, `delete_ad`,
   `delete_creative`, `delete_audience`) read the object only in a rehearsal. If
   that read fails the rehearsal reports the error, while the real delete would

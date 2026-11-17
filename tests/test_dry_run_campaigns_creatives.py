@@ -305,7 +305,7 @@ def test_rehearsal_sends_nothing_and_is_truthful(monkeypatch, image, tool, argum
 
 
 def _message(tool) -> str:
-    return f"Nothing was changed. would_send is the first change request {tool.__name__} would send for these arguments."
+    return f"Nothing was changed at Meta. would_send is the first change request {tool.__name__} would send for these arguments."
 
 
 @pytest.mark.parametrize(

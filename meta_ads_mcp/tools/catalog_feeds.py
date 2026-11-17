@@ -1913,7 +1913,7 @@ async def list_feed_rules(
 @mcp_server.tool()
 # params is a data map here (value_mapping_rule keys are product values), not field names.
 @_secrets_masked(credential_paths=_ARGUMENTS_ONLY)
-@rehearsable
+@rehearsable(params_are_data=True)
 async def create_feed_rule(
     feed_id: str,
     attribute: str,

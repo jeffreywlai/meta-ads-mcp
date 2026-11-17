@@ -247,7 +247,7 @@ def test_get_goes_through_and_its_answer_is_attached(monkeypatch) -> None:
         "sent": False,
         "would_send": {"method": "POST", "path": "123", "data": {"status": "ACTIVE"}},
         "previous": OBJECT,
-        "message": "Nothing was changed. would_send is the first change request read_then_write would send for these arguments.",
+        "message": "Nothing was changed at Meta. would_send is the first change request read_then_write would send for these arguments.",
     }
 
 

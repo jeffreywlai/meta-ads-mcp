@@ -309,7 +309,7 @@ def test_upload_rehearsal_of_several_batches_shows_the_first_and_summarizes_the_
         },
         "upload": {"rows_read": 5, "rows_to_send": 5, "rows_dropped": 0, "invalid_values": 0, "batches": 3},
         "later_requests": UPLOAD_LATER,
-        "message": f"Nothing was changed. would_send is the first change request {tool.__name__} would send for these arguments.",
+        "message": f"Nothing was changed at Meta. would_send is the first change request {tool.__name__} would send for these arguments.",
     }
     assert_no_secrets(check.rehearsal, *HASHES, *RAW_EMAILS)
 
@@ -367,7 +367,7 @@ def test_delete_audience_rehearsal_reads_the_audience_and_the_real_delete_reads_
         "sent": False,
         "would_send": {"method": "DELETE", "path": "123", "data": {}},
         "previous": {"id": "123", "name": "Old name", "operation_status": {"code": 200, "description": "Normal"}},
-        "message": "Nothing was changed. would_send is the first change request delete_audience would send for these arguments.",
+        "message": "Nothing was changed at Meta. would_send is the first change request delete_audience would send for these arguments.",
     }
     assert [(call.method, call.endpoint, call.params) for call in check.rehearsed.calls] == [
         ("GET", "123", {"fields": "id,name,operation_status"}),

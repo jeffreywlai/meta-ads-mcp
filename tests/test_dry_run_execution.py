@@ -169,7 +169,7 @@ def test_delete_rehearsal_reads_the_object_and_the_real_delete_reads_nothing(
         "sent": False,
         "would_send": {"method": "DELETE", "path": "123", "data": {}},
         "previous": previous,
-        "message": f"Nothing was changed. would_send is the first change request {tool.__name__} would send for these arguments.",
+        "message": f"Nothing was changed at Meta. would_send is the first change request {tool.__name__} would send for these arguments.",
     }
     assert [(call.method, call.endpoint, call.params) for call in check.rehearsed.calls] == [
         ("GET", "123", {"fields": fields}),
