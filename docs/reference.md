@@ -451,7 +451,8 @@ Things to know:
   `remove_audience_users` shows the schema, the number of rows in the first
   batch, and under `upload` the totals for the whole upload.
 - Passwords are hidden as they are in the real responses, and so is an
-  `access_token`, `appsecret_proof` or `client_secret` given inside `params`.
+  `access_token`, `appsecret_proof` or `client_secret` given as a field inside
+  `params`.
 - `dry_run` and `validate_only` are arguments of the tool. Inside `params` they
   are refused, on every write tool whose `params` holds extra Graph fields:
   Meta has no field of either name, and sending one on would make the change

@@ -178,9 +178,11 @@ say when it applies.
   included. `create_feed_rule` is exempt (`params_are_data=True`): its `params`
   is a map of the caller's own data keys. This is a declared contract change.
 - **Authentication fields are not shown back.** The value of `access_token`,
-  `appsecret_proof` or `client_secret`, at any depth of a recorded request's
-  `data` or `params`, is replaced before the request is recorded. The real
-  request is unchanged.
+  `appsecret_proof` or `client_secret` among a recorded request's own fields
+  (the top level of its `data` or `params`, where Meta reads them) is replaced
+  before the request is recorded. Deeper down the same name is the caller's
+  data, such as a value in a feed rule's mapping, and is shown as it would be
+  sent. The real request is unchanged.
 
 A rehearsal answer that is too large is saved to the export folder like any
 other large answer. That is the behaviour of every tool and is not a change at

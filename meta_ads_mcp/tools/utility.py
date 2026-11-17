@@ -487,7 +487,7 @@ INTENT_GUIDE = {
         "avoid_unless_needed": [],
         "notes": [
             "Write operations require ads_management-level permissions and should follow discovery or diagnostics reads.",
-            "Every write tool except the token tools can be rehearsed: dry_run=true returns the request it would send and changes nothing; create_campaign, create_ad_set, create_ad, update_adset, update_ad and boost_instagram_post take validate_only=true instead, which has Meta check the request without applying it.",
+            "Every write tool except the token tools can be rehearsed: dry_run=true returns the request it would send and changes nothing at Meta; create_campaign, create_ad_set, create_ad, update_adset, update_ad and boost_instagram_post take validate_only=true instead, which has Meta check the request without applying it.",
             "No tool asks for confirmation itself: a delete or an activation without dry_run happens in one call.",
         ],
     },

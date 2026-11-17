@@ -197,6 +197,78 @@ def test_every_guarded_tool_has_a_case_that_runs_it_against_the_http_layer() -> 
         assert tools[name].fn is function, name
 
 
+# The only module besides graph_api.py that may name httpx, and the only things it may take
+# from it: exception classes, to catch a failed read.
+HTTPX_ELSEWHERE = {"tools/activity.py": {"HTTPError"}}
+OTHER_WAYS_OUT = {"requests", "aiohttp", "urllib3", "socket", "ssl", "websockets", "http.client", "urllib.request", "httpcore"}
+
+
+def _source_problems(source: str, where: str) -> list[str]:
+    """Ways a module could send a request without going through GraphAPIClient.request.
+
+    This is a tripwire for ordinary code, not a proof against code written to hide: it
+    reads imports (at any level, under any alias), every use of the httpx name, and
+    imports made by name through importlib, __import__ or sys.modules.
+    """
+    import ast
+
+    tree = ast.parse(source)
+    allowed = HTTPX_ELSEWHERE.get(where, set())
+    problems: list[str] = []
+    aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                if alias.name in OTHER_WAYS_OUT or root in OTHER_WAYS_OUT:
+                    problems.append(f"{where}: import {alias.name}")
+                if root == "httpx":
+                    if where not in HTTPX_ELSEWHERE or alias.name != "httpx":
+                        problems.append(f"{where}: import {alias.name}")
+                    aliases.add(alias.asname or root)
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module in OTHER_WAYS_OUT or module.split(".")[0] in OTHER_WAYS_OUT:
+                problems.append(f"{where}: from {module} import ...")
+            for alias in node.names:
+                if f"{module}.{alias.name}" in OTHER_WAYS_OUT:
+                    problems.append(f"{where}: from {module} import {alias.name}")
+            if module.split(".")[0] == "httpx":
+                problems += [
+                    f"{where}: from {module} import {alias.name}"
+                    for alias in node.names
+                    if module != "httpx" or alias.name not in allowed
+                ]
+        elif isinstance(node, ast.Call):
+            called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            named = [arg.value for arg in node.args if isinstance(arg, ast.Constant) and isinstance(arg.value, str)]
+            if called in {"import_module", "__import__"} and any(
+                name.split(".")[0] in OTHER_WAYS_OUT | {"httpx"} or name in OTHER_WAYS_OUT for name in named
+            ):
+                problems.append(f"{where}: {called}({named[0]!r})")
+        elif isinstance(node, ast.Subscript):
+            target = node.value
+            is_sys_modules = (
+                isinstance(target, ast.Attribute) and target.attr == "modules"
+                and isinstance(target.value, ast.Name) and target.value.id == "sys"
+            )
+            key = node.slice.value if isinstance(node.slice, ast.Constant) else None
+            if is_sys_modules and isinstance(key, str) and key.split(".")[0] in OTHER_WAYS_OUT | {"httpx"}:
+                problems.append(f"{where}: sys.modules[{key!r}]")
+    # Every use of the httpx name must be `<name>.<allowed exception class>`; anything else
+    # (a client, a transport, getattr on the module, passing the module on) is refused.
+    permitted_uses = {
+        id(node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+        and node.value.id in aliases and node.attr in allowed
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in aliases and id(node) not in permitted_uses:
+            problems.append(f"{where}: line {node.lineno} uses {node.id} for something other than {sorted(allowed)}")
+    return problems
+
+
 def test_only_the_graph_client_can_send_a_request() -> None:
     """A rehearsal is enforced in GraphAPIClient.request, so nothing else may send.
 
@@ -208,33 +280,12 @@ def test_only_the_graph_client_can_send_a_request() -> None:
 
     import meta_ads_mcp
 
-    senders = {
-        "AsyncClient", "Client", "request", "get", "post", "put", "patch", "delete", "head",
-        "options", "stream", "AsyncHTTPTransport", "HTTPTransport",
-    }
-    other_ways = {"requests", "aiohttp", "urllib3", "socket", "websockets", "http.client", "urllib.request"}
     package = Path(meta_ads_mcp.__file__).parent
     problems: list[str] = []
     for path in sorted(package.rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        where = str(path.relative_to(package))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                problems += [f"{where}: import {alias.name}" for alias in node.names if alias.name in other_ways]
-            elif isinstance(node, ast.ImportFrom):
-                module = node.module or ""
-                if module in other_ways or any(f"{module}.{alias.name}" in other_ways for alias in node.names):
-                    problems.append(f"{where}: from {module} import ...")
-                if module == "httpx" and where != "graph_api.py":
-                    problems += [f"{where}: from httpx import {alias.name}" for alias in node.names if alias.name in senders]
-            elif (
-                isinstance(node, ast.Attribute)
-                and isinstance(node.value, ast.Name)
-                and node.value.id == "httpx"
-                and node.attr in senders
-                and where != "graph_api.py"
-            ):
-                problems.append(f"{where}: httpx.{node.attr}")
+        where = path.relative_to(package).as_posix()
+        if where != "graph_api.py":
+            problems += _source_problems(path.read_text(encoding="utf-8"), where)
     assert problems == []
 
     graph_api = (package / "graph_api.py").read_text(encoding="utf-8")
@@ -248,6 +299,37 @@ def test_only_the_graph_client_can_send_a_request() -> None:
         and node.func.value.id != "self"
     ]
     assert [(node.func.value.id, node.func.attr) for node in handed_over] == [("client", "request")]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "import httpx\nasync def f():\n    async with httpx.AsyncClient() as c:\n        await c.delete('https://example.invalid')\n",
+        "async def f():\n    import httpx as transport\n    async with getattr(transport, 'AsyncClient')() as c:\n        await c.request('DELETE', 'https://example.invalid')\n",
+        "from httpx import AsyncClient\n",
+        "from httpx import HTTPError\n",
+        "import httpx as h\nclient = h\n",
+        "import importlib\nh = importlib.import_module('httpx')\n",
+        "h = __import__('httpx')\n",
+        "import sys\nh = sys.modules['httpx']\n",
+        "import requests\n",
+        "import urllib.request\n",
+        "from urllib import request\n",
+        "import http.client\n",
+        "import socket\n",
+        "import aiohttp\n",
+    ],
+)
+def test_the_source_check_catches_each_way_of_sending_it_knows(body: str) -> None:
+    assert _source_problems(body, "tools/example.py") != []
+
+
+def test_the_source_check_allows_what_is_there_today() -> None:
+    allowed = "import httpx\ntry:\n    pass\nexcept (ValueError, httpx.HTTPError):\n    pass\n"
+    assert _source_problems(allowed, "tools/activity.py") == []
+    # The same code in a module that is not on the list is refused.
+    assert _source_problems(allowed, "tools/example.py") != []
+    assert _source_problems("import asyncio\nimport json\n", "tools/example.py") == []
 
 
 # ---- dry_run or validate_only inside params is refused, never sent on as a field. ----
@@ -357,7 +439,26 @@ def test_a_rehearsal_hides_an_authentication_field_the_caller_supplied(monkeypat
     rehearsed = CannedGraph(monkeypatch, {})
     result = run_tool(audiences.create_custom_audience, {**arguments, "dry_run": True})
     rehearsed.assert_nothing_left()
-    assert secret not in str(result)
     assert result["would_send"]["data"][field] == "[redacted]"
-    assert result["would_send"]["data"]["nested"] == {field: "[redacted]", "list": [{field: "[redacted]"}]}
     assert result["would_send"]["data"]["name"] == "QA preview"
+    # Deeper down the same name is the caller's data, not a field Meta authenticates with.
+    assert result["would_send"]["data"]["nested"] == {field: secret, "list": [{field: secret}]}
+
+
+def test_a_feed_rule_mapping_whose_values_are_named_like_authentication_fields_is_shown_as_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dry_run_support import CannedGraph, run_tool, would_send_of
+    from meta_ads_mcp.tools import catalog_feeds
+
+    mapping = {"access_token": "mapped-access", "appsecret_proof": "mapped-proof", "client_secret": "mapped-client"}
+    arguments = {"feed_id": "101", "attribute": "brand", "rule_type": "value_mapping_rule", "params": mapping}
+    real = CannedGraph(monkeypatch, {"POST 101/rules": {"id": "303"}})
+    run_tool(catalog_feeds.create_feed_rule, arguments)
+    sent = would_send_of(real.change_calls()[0])
+
+    rehearsed = CannedGraph(monkeypatch, {})
+    result = run_tool(catalog_feeds.create_feed_rule, {**arguments, "dry_run": True})
+    rehearsed.assert_nothing_left()
+    assert result["would_send"] == sent
+    assert result["would_send"]["data"]["params"] == mapping

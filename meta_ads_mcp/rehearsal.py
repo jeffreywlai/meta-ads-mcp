@@ -97,21 +97,19 @@ def attach(**fields: Any) -> None:
 
 
 # Fields that authenticate a request. A caller can put one in a tool's params; the real
-# response never shows it, so a rehearsal does not either.
+# response never shows it, so a rehearsal does not either. Only the request's own fields
+# are looked at: deeper down, the same name is the caller's data (a value in a feed rule's
+# mapping, for example), which a rehearsal must show as it would be sent.
 _AUTH_FIELDS = frozenset({"access_token", "appsecret_proof", "client_secret"})
 _HIDDEN = "[redacted]"
 
 
-def _without_auth_fields(value: Any) -> Any:
-    """A copy with the value of every authentication field, at any depth, replaced."""
-    if isinstance(value, dict):
-        return {
-            key: _HIDDEN if isinstance(key, str) and key.lower() in _AUTH_FIELDS else _without_auth_fields(item)
-            for key, item in value.items()
-        }
-    if isinstance(value, (list, tuple)):
-        return [_without_auth_fields(item) for item in value]
-    return value
+def _without_auth_fields(fields: dict[str, Any]) -> dict[str, Any]:
+    """The request's fields with the value of each authentication field replaced."""
+    return {
+        key: _HIDDEN if isinstance(key, str) and key.strip().lower() in _AUTH_FIELDS else value
+        for key, value in fields.items()
+    }
 
 
 def _copied(value: Any) -> Any:
@@ -120,6 +118,12 @@ def _copied(value: Any) -> Any:
         return copy.deepcopy(value)
     except Exception:  # noqa: BLE001 - a value that cannot be deep-copied is recorded as passed
         return dict(value) if isinstance(value, dict) else value
+
+
+def _shown_fields(fields: Any) -> Any:
+    """A copy of a request's data or params as a rehearsal shows it."""
+    copied = _copied(fields)
+    return _without_auth_fields(copied) if isinstance(copied, dict) else copied
 
 
 def _file_summary(value: Any) -> dict[str, Any]:
@@ -173,10 +177,10 @@ def guard(
         record: dict[str, Any] = {
             "method": method.upper(),
             "path": endpoint.strip("/"),
-            "data": _without_auth_fields(_copied(data)) if data is not None else {},
+            "data": _shown_fields(data) if data is not None else {},
         }
         if params:
-            record["params"] = _without_auth_fields(_copied(params))
+            record["params"] = _shown_fields(params)
         if files:
             record["files"] = {str(key): _file_summary(value) for key, value in files.items()}
         host = urlsplit(base_url).hostname if base_url else None
