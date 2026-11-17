@@ -29,6 +29,7 @@ from meta_ads_mcp.normalize import (
     same_object_id,
 )
 from meta_ads_mcp.pagination import extract_paging
+from meta_ads_mcp.rehearsal import attach, rehearsable
 from meta_ads_mcp.schemas import analysis_response, creation_response, mutation_response
 from meta_ads_mcp.tool_types import StrictCurrencyAmount, StringList, coerce_csv_string_list
 
@@ -2000,6 +2001,7 @@ async def create_ab_test(
 
 
 @mcp_server.tool()
+@rehearsable
 async def create_lift_study(
     account_id: str,
     name: str,
@@ -2011,6 +2013,7 @@ async def create_lift_study(
     description: str | None = None,
     observation_end_time: StudyTime | None = None,
     params: dict[str, Any] | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     """Create a conversion lift study (holdout test). Meta limits lift studies to approved advertisers.
 
@@ -2020,6 +2023,7 @@ async def create_lift_study(
     CONVERSIONS), is_primary, adspixels or applications [{id, event_names}], ...}; at most one primary,
     and a single objective with is_primary left out is sent as primary.
     start_time must be in the future. observation_end_time defaults to end_time.
+    dry_run returns what would be sent and sends nothing.
     """
     account_id = _required_account_id(account_id)
     if not isinstance(name, str) or not name.strip():
@@ -2126,6 +2130,7 @@ def _check_effective_times(
 
 
 @mcp_server.tool()
+@rehearsable
 async def update_ad_study(
     study_id: str,
     name: str | None = None,
@@ -2133,11 +2138,13 @@ async def update_ad_study(
     start_time: StudyTime | None = None,
     end_time: StudyTime | None = None,
     params: dict[str, Any] | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     """Edit an A/B test or lift study and return previous and current values.
 
     Meta does not allow changing start_time once a study has started; end_time can move to any
     future time until the study ends. Times are ISO 8601 with offset or Unix seconds.
+    dry_run returns what would be sent and sends nothing.
     """
     study_id = blank_to_none(study_id)
     if study_id is None:
@@ -2196,11 +2203,6 @@ async def update_ad_study(
         if end <= int(now.timestamp()):
             raise ValidationError("end_time must be in the future; use cancel_ad_study to end a study now.")
     _check_effective_times(previous, start, end, observation_end)
-    await client.update_object(study_id, data=payload)
-    current = {
-        key: _iso(value) if key in {"start_time", "end_time"} and isinstance(value, int) else value
-        for key, value in payload.items()
-    }
     prior = _previous_study(previous, state)
     prior.update({key: previous.get(key) for key in readable_changes})
     if unreadable_changes:
@@ -2209,6 +2211,12 @@ async def update_ad_study(
             "so its value before this edit could not be read."
             for key in unreadable_changes
         }
+    attach(previous=prior)
+    await client.update_object(study_id, data=payload)
+    current = {
+        key: _iso(value) if key in {"start_time", "end_time"} and isinstance(value, int) else value
+        for key, value in payload.items()
+    }
     return mutation_response(
         action="update_ad_study",
         target={"study_id": study_id},
@@ -2218,13 +2226,14 @@ async def update_ad_study(
 
 
 @mcp_server.tool()
-async def cancel_ad_study(study_id: str) -> dict[str, Any]:
+@rehearsable
+async def cancel_ad_study(study_id: str, dry_run: bool = False) -> dict[str, Any]:
     """End or cancel an A/B test or lift study. Use only when the user explicitly asks to stop a study.
 
     A study that has not started is deleted. A running study is ended by moving its end_time to
     one minute from now, which keeps its results; one already ending within that minute is left
     to finish, so its end never moves later. A study already ended or canceled is left alone.
-    Returns the prior state.
+    Returns the prior state. dry_run returns what would be sent and sends nothing.
     """
     study_id = blank_to_none(study_id)
     if study_id is None:
@@ -2238,6 +2247,7 @@ async def cancel_ad_study(study_id: str) -> dict[str, Any]:
     now = _now()
     state = _study_state(previous, now)
     prior = _previous_study(previous, state)
+    attach(previous=prior)
     if state == "scheduled":
         result = await client.delete_object(study_id)
         current: dict[str, Any] = {"operation": "delete", "result": result}

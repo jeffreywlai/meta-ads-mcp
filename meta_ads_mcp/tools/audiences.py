@@ -28,6 +28,7 @@ from meta_ads_mcp.normalize import (
     normalize_collection,
     read_collection_page,
 )
+from meta_ads_mcp.rehearsal import attach, rehearsable, rehearsing
 from meta_ads_mcp.schemas import mutation_response
 from meta_ads_mcp.tool_types import FieldList, StringList, coerce_csv_string_list, normalize_field_list
 from meta_ads_mcp.tool_types import NonBoolFloat, NonBoolInt
@@ -49,6 +50,10 @@ AUDIENCE_FIELDS = [
     "retention_days",
     "lookalike_spec",
 ]
+# Read under a rehearsal of delete_audience only, to show what would be removed: a short
+# subset of the fields get_audience requests by default. operation_status is the audience's
+# status; get_audience requests no parent account id.
+_DELETE_PREVIEW_FIELDS = ["id", "name", "operation_status"]
 
 
 def _resolve_lookalike_spec(
@@ -259,6 +264,7 @@ def _audience_labels(value: Any) -> list[str]:
 
 
 @mcp_server.tool()
+@rehearsable
 async def create_custom_audience(
     account_id: str,
     name: str,
@@ -271,12 +277,13 @@ async def create_custom_audience(
     params: dict[str, Any] | None = None,
     is_value_based: bool | None = None,
     audience_labels: StringList | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     """Use this when the user wants to create a first-party or rule-based custom audience.
 
     is_value_based=true makes a value-based customer list (subtype CUSTOM) for value optimization.
     audience_labels tags the audience, for example HIGH_VALUE_CUSTOMERS or QUALIFIED_LEADS; an empty
-    list is sent as an empty set.
+    list is sent as an empty set. dry_run returns what would be sent and sends nothing.
     """
     payload: dict[str, Any] = {
         "name": name,
@@ -314,6 +321,7 @@ async def create_custom_audience(
 
 
 @mcp_server.tool()
+@rehearsable
 async def create_lookalike_audience(
     account_id: str,
     name: str,
@@ -331,8 +339,9 @@ async def create_lookalike_audience(
         dict[str, Any] | None,
         Field(description="Additional Graph parameters. Cannot supply lookalike_spec or override tool-managed named fields; use country/countries, ratio, starting_ratio, and lookalike_type."),
     ] = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Create a lookalike from a seed with tool-managed lookalike_spec. Supply country or countries; ratio is a fraction (0.01 means 1%). params cannot carry lookalike_spec."""
+    """Create a lookalike from a seed with tool-managed lookalike_spec. Supply country or countries; ratio is a fraction (0.01 means 1%). params cannot carry lookalike_spec. dry_run returns what would be sent and sends nothing."""
     payload: dict[str, Any] = {
         "name": name,
         "subtype": "LOOKALIKE",
@@ -385,6 +394,7 @@ def _audience_rule(rule: Any) -> dict[str, Any]:
 
 
 @mcp_server.tool()
+@rehearsable
 async def update_custom_audience(
     audience_id: str,
     name: str | None = None,
@@ -394,6 +404,7 @@ async def update_custom_audience(
     params: dict[str, Any] | None = None,
     rule: dict[str, Any] | str | None = None,
     audience_labels: StringList | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     """Use this when the user already has an audience id and needs to change audience metadata.
 
@@ -402,6 +413,7 @@ async def update_custom_audience(
     The prior rule is read first and returned in previous.
     audience_labels replaces the audience's labels (the values create_custom_audience takes, for example
     HIGH_VALUE_CUSTOMERS); an empty list clears them. The prior labels are read first and returned in previous.
+    dry_run returns what would be sent and sends nothing.
     """
     payload: dict[str, Any] = {
         "name": OMIT,
@@ -441,7 +453,6 @@ async def update_custom_audience(
     if changes_labels:
         read_fields.append("audience_labels")
     previous = await client.get_object(audience_id, fields=read_fields)
-    await client.update_object(audience_id, data=payload)
     prior = {
         "name": previous.get("name"),
         "description": previous.get("description"),
@@ -452,6 +463,8 @@ async def update_custom_audience(
         prior["rule"] = previous.get("rule")
     if changes_labels:
         prior["audience_labels"] = previous.get("audience_labels")
+    attach(previous=prior)
+    await client.update_object(audience_id, data=payload)
     return mutation_response(
         action="update_custom_audience",
         target={"audience_id": audience_id},
@@ -461,9 +474,12 @@ async def update_custom_audience(
 
 
 @mcp_server.tool()
-async def delete_audience(audience_id: str) -> dict[str, Any]:
-    """Use this only when the user explicitly wants to remove a custom audience."""
+@rehearsable
+async def delete_audience(audience_id: str, dry_run: bool = False) -> dict[str, Any]:
+    """Use this only when the user explicitly wants to remove a custom audience. dry_run reads the object and deletes nothing."""
     client = get_graph_api_client()
+    if rehearsing():
+        attach(previous=await client.get_object(audience_id, fields=_DELETE_PREVIEW_FIELDS))
     result = await client.delete_object(audience_id)
     return {
         "ok": True,
@@ -980,6 +996,15 @@ async def _send_audience_users(
         prepared[start:start + AUDIENCE_USERS_BATCH_SIZE]
         for start in range(0, len(prepared), AUDIENCE_USERS_BATCH_SIZE)
     ]
+    # Under a rehearsal only the first batch's request is recorded, so the whole upload is
+    # summarized here, in counts.
+    attach(upload={
+        "rows_read": len(source_rows),
+        "rows_to_send": len(prepared),
+        "rows_dropped": dropped,
+        "invalid_values": invalid,
+        "batches": len(batches),
+    })
     session_id = secrets.randbelow(2**62) + 1
     client = get_graph_api_client()
     send = client.create_edge_object if action == "add_audience_users" else client.delete_edge_object
@@ -1089,6 +1114,29 @@ _PreHashedArgument = Annotated[Any, WithJsonSchema({"type": "boolean"})]
 _REQUIRED_UPLOAD_ARGUMENTS = ["audience_id", "schema"]
 
 
+def _shown_upload_request(request: dict[str, Any]) -> dict[str, Any]:
+    """An upload request as a rehearsal shows it: the schema, the row count and the session fields, never a row or hash."""
+    data = request.get("data") if isinstance(request.get("data"), dict) else {}
+    payload = data.get("payload") if isinstance(data.get("payload"), dict) else {}
+    rows = payload.get("data")
+    session = dict(data["session"]) if isinstance(data.get("session"), dict) else {}
+    if "session_id" in session:
+        # A string, as the real response gives it. Each call draws a new session id.
+        session["session_id"] = str(session["session_id"])
+    shown_payload = {
+        "schema": payload.get("schema"),
+        "rows_in_batch": len(rows) if isinstance(rows, list) else 0,
+        "data": "not shown: the hashed customer values in this batch",
+    }
+    return {**request, "data": {"payload": shown_payload, "session": session}}
+
+
+_UPLOAD_LATER_REQUESTS = (
+    "When upload.batches is more than 1, one more request follows for each remaining batch of up to "
+    f"{AUDIENCE_USERS_BATCH_SIZE:,} rows, in the same upload session, the last with last_batch_flag true."
+)
+
+
 def _register_customer_upload_tool(fn: Any) -> Any:
     """Register an upload tool as @mcp_server.tool() does, keeping audience_id and schema required in its schema."""
     tool = Tool.from_function(fn, task=False, run_in_thread=True)
@@ -1100,14 +1148,16 @@ def _register_customer_upload_tool(fn: Any) -> Any:
 
 
 @_register_customer_upload_tool
+@rehearsable(later_requests=_UPLOAD_LATER_REQUESTS, show=_shown_upload_request)
 async def add_audience_users(
     audience_id: _AudienceIdArgument,
     schema: _SchemaArgument,
     file_path: _FilePathArgument = None,
     rows: _RowsArgument = None,
     pre_hashed: _PreHashedArgument = False,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Add people to a customer list audience. schema lists Meta keys (EMAIL, PHONE, FN, LN, FI, GEN, DOBY, DOBM, DOBD, CT, ST, ZIP, COUNTRY). Prefer file_path, a local CSV whose header names those columns, so values never pass through the model; inline rows (max 1,000) have already passed through the calling model and its provider. Values are normalized and SHA-256 hashed locally unless pre_hashed; blank or malformed values are dropped and counted. Returns counts only."""
+    """Add people to a customer list audience. schema lists Meta keys (EMAIL, PHONE, FN, LN, FI, GEN, DOBY, DOBM, DOBD, CT, ST, ZIP, COUNTRY). Prefer file_path, a local CSV whose header names those columns, so values never pass through the model; inline rows (max 1,000) have already passed through the calling model and its provider. Values are normalized and SHA-256 hashed locally unless pre_hashed; blank or malformed values are dropped and counted. Returns counts only. dry_run returns what would be sent and sends nothing."""
     return await _send_audience_users(
         action="add_audience_users",
         audience_id=audience_id,
@@ -1119,14 +1169,16 @@ async def add_audience_users(
 
 
 @_register_customer_upload_tool
+@rehearsable(later_requests=_UPLOAD_LATER_REQUESTS, show=_shown_upload_request)
 async def remove_audience_users(
     audience_id: _AudienceIdArgument,
     schema: _SchemaArgument,
     file_path: _FilePathArgument = None,
     rows: _RowsArgument = None,
     pre_hashed: _PreHashedArgument = False,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Remove people from a customer list audience. Same inputs as add_audience_users: prefer file_path, a local CSV whose header names the schema columns, so values never pass through the model; inline rows (max 1,000) have already passed through the calling model and its provider. Values are normalized and SHA-256 hashed locally unless pre_hashed. Returns counts only."""
+    """Remove people from a customer list audience. Same inputs as add_audience_users: prefer file_path, a local CSV whose header names the schema columns, so values never pass through the model; inline rows (max 1,000) have already passed through the calling model and its provider. Values are normalized and SHA-256 hashed locally unless pre_hashed. Returns counts only. dry_run returns what would be sent and sends nothing."""
     return await _send_audience_users(
         action="remove_audience_users",
         audience_id=audience_id,
