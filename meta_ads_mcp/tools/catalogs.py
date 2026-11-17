@@ -35,6 +35,7 @@ from meta_ads_mcp.normalize import (
     read_collection_page,
     to_int,
 )
+from meta_ads_mcp.rehearsal import attach, rehearsable
 from meta_ads_mcp.schemas import analysis_response, creation_response, mutation_response
 # The one rule for a Graph id read from Meta, shared with the catalog access tools.
 from meta_ads_mcp.tools.business_access import _row_identity as graph_id
@@ -1490,13 +1491,15 @@ async def list_catalog_data_sources(
 
 @mcp_server.tool()
 @_masked
+@rehearsable
 async def create_catalog(
     business_id: str,
     name: str,
     vertical: str = "commerce",
     params: dict[str, Any] | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Create a product catalog owned by a business. Load products afterwards with the feed or product tools."""
+    """Create a product catalog owned by a business. Load products afterwards with the feed or product tools. dry_run returns what would be sent and sends nothing."""
     business_id = _require(business_id, "business_id")
     name = _require(name, "name")
     _choice(vertical, CATALOG_VERTICALS, "vertical")
@@ -1510,12 +1513,14 @@ async def create_catalog(
 
 @mcp_server.tool()
 @_masked
+@rehearsable
 async def update_catalog(
     catalog_id: str,
     name: str | None = None,
     params: dict[str, Any] | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Edit a product catalog's name or other documented settings (params), returning previous and current values. A changed setting Meta cannot read back is named in previous_unavailable."""
+    """Edit a product catalog's name or other documented settings (params), returning previous and current values. A changed setting Meta cannot read back is named in previous_unavailable. dry_run returns what would be sent and sends nothing."""
     catalog_id = _require(catalog_id, "catalog_id")
     _refuse_url_logins_in(name=name, params=params)
     payload = merge_graph_payload({"name": name if name is not None else OMIT}, params)
@@ -1528,17 +1533,10 @@ async def update_catalog(
     ))
     client = _client()
     previous, refused = await _read_previous(client, catalog_id, CATALOG_UPDATE_READ_FIELDS, extra_reads)
-    await client.update_object(catalog_id, data=payload)
     previous_values = {key: previous.get(key) for key in CATALOG_UPDATE_READ_FIELDS if key != "id"}
     for field_name in extra_reads:
         if field_name not in refused:
             previous_values[field_name] = previous.get(field_name)
-    response = mutation_response(
-        action="update_catalog",
-        target={"catalog_id": catalog_id},
-        previous=previous_values,
-        current=_mask_secrets(payload),
-    )
     unavailable: dict[str, str] = {}
     for key in sorted(payload):
         if key in CATALOG_UPDATE_READ_FIELDS:
@@ -1548,6 +1546,15 @@ async def update_catalog(
             unavailable[key] = _UNREADABLE_PREVIOUS
         elif read_as in refused:
             unavailable[key] = _REFUSED_PREVIOUS.format(field=read_as)
+    # Under dry_run, the values read and the settings whose prior value could not be read.
+    attach(previous=previous_values, **({"previous_unavailable": unavailable} if unavailable else {}))
+    await client.update_object(catalog_id, data=payload)
+    response = mutation_response(
+        action="update_catalog",
+        target={"catalog_id": catalog_id},
+        previous=previous_values,
+        current=_mask_secrets(payload),
+    )
     if unavailable:
         response["previous_unavailable"] = unavailable
     return response
@@ -1650,6 +1657,7 @@ async def list_catalog_products(
 
 @mcp_server.tool()
 @_masked
+@rehearsable
 async def create_catalog_product(
     catalog_id: str,
     retailer_id: str,
@@ -1666,8 +1674,9 @@ async def create_catalog_product(
     visibility: str = "staging",
     allow_upsert: bool = False,
     params: dict[str, Any] | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Create one product in a product catalog. price and sale_price are major units (12.5 means 12.50). Created hidden (visibility=staging) until updated to published; fails if retailer_id exists unless allow_upsert."""
+    """Create one product in a product catalog. price and sale_price are major units (12.5 means 12.50). Created hidden (visibility=staging) until updated to published; fails if retailer_id exists unless allow_upsert. dry_run returns what would be sent and sends nothing."""
     catalog_id = _require(catalog_id, "catalog_id")
     _refuse_url_logins_in(
         retailer_id=retailer_id, name=name, url=url, image_url=image_url, description=description,
@@ -1707,6 +1716,7 @@ async def create_catalog_product(
 
 @mcp_server.tool()
 @_masked
+@rehearsable
 async def update_catalog_product(
     product_id: str,
     name: str | None = None,
@@ -1721,8 +1731,9 @@ async def update_catalog_product(
     description: str | None = None,
     brand: str | None = None,
     params: dict[str, Any] | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Edit a catalog product's fields, returning previous and current values. price and sale_price are major units; previous prices are shown as Meta formats them. A changed field Meta cannot read back is named in previous_unavailable."""
+    """Edit a catalog product's fields, returning previous and current values. price and sale_price are major units; previous prices are shown as Meta formats them. A changed field Meta cannot read back is named in previous_unavailable. dry_run returns what would be sent and sends nothing."""
     product_id = _require(product_id, "product_id")
     _refuse_url_logins_in(
         name=name, url=url, image_url=image_url, description=description, brand=brand, params=params,
@@ -1747,16 +1758,19 @@ async def update_catalog_product(
     previous, refused = await _read_previous(
         client, product_id, PRODUCT_DETAIL_FIELDS, [key for key in readable if key not in PRODUCT_DETAIL_FIELDS],
     )
+    # Each field here was requested in the pre-read; Meta omits fields that hold no value.
+    previous_values = {key: previous.get(key) for key in readable if key not in refused}
+    unavailable = {key: _UNREADABLE_PREVIOUS for key in sorted(payload) if key not in readable_fields}
+    unavailable.update({key: _REFUSED_PREVIOUS.format(field=key) for key in refused})
+    # Under dry_run, the values read and the fields whose prior value could not be read.
+    attach(previous=previous_values, **({"previous_unavailable": unavailable} if unavailable else {}))
     await client.update_object(product_id, data=payload)
     response = mutation_response(
         action="update_catalog_product",
         target={"product_id": product_id},
-        # Each field here was requested in the pre-read; Meta omits fields that hold no value.
-        previous={key: previous.get(key) for key in readable if key not in refused},
+        previous=previous_values,
         current=shown,
     )
-    unavailable = {key: _UNREADABLE_PREVIOUS for key in sorted(payload) if key not in readable_fields}
-    unavailable.update({key: _REFUSED_PREVIOUS.format(field=key) for key in refused})
     if unavailable:
         response["previous_unavailable"] = unavailable
     response["sent"] = payload
@@ -1765,11 +1779,13 @@ async def update_catalog_product(
 
 @mcp_server.tool()
 @_masked
-async def delete_catalog_product(product_id: str) -> dict[str, Any]:
-    """Delete one product from its product catalog. Use only when the user explicitly asks; the product is read first and returned as previous."""
+@rehearsable
+async def delete_catalog_product(product_id: str, dry_run: bool = False) -> dict[str, Any]:
+    """Delete one product from its product catalog. Use only when the user explicitly asks; the product is read first and returned as previous. dry_run reads the object and deletes nothing."""
     product_id = _require(product_id, "product_id")
     client = _client()
     previous = await client.get_object(product_id, fields=PRODUCT_DETAIL_FIELDS)
+    attach(previous=previous)
     result = await client.delete_object(product_id)
     response = mutation_response(
         action="delete_catalog_product",
@@ -3231,14 +3247,16 @@ async def list_product_sets(
 
 @mcp_server.tool()
 @_masked
+@rehearsable
 async def create_product_set(
     catalog_id: str,
     name: str,
     filter: dict[str, Any] | str,
     params: dict[str, Any] | None = None,
     retailer_id: str | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Create a product set in a product catalog from a Meta filter object ({} or an empty string means every product). Build and test the filter first with build_product_set_filter. retailer_id is your own id for the set."""
+    """Create a product set in a product catalog from a Meta filter object ({} or an empty string means every product). Build and test the filter first with build_product_set_filter. retailer_id is your own id for the set. dry_run returns what would be sent and sends nothing."""
     catalog_id = _require(catalog_id, "catalog_id")
     name = _require(name, "name")
     parsed_filter = _parse_filter(filter, empty_means_all=True)
@@ -3255,13 +3273,15 @@ async def create_product_set(
 
 @mcp_server.tool()
 @_masked
+@rehearsable
 async def update_product_set(
     product_set_id: str,
     name: str | None = None,
     filter: dict[str, Any] | str | None = None,
     retailer_id: str | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Edit a product set's name, filter or retailer_id, returning previous and current values including the previous product count."""
+    """Edit a product set's name, filter or retailer_id, returning previous and current values including the previous product count. dry_run returns what would be sent and sends nothing."""
     product_set_id = _require(product_set_id, "product_set_id")
     payload: dict[str, Any] = {}
     if name is not None:
@@ -3276,9 +3296,10 @@ async def update_product_set(
     _refuse_url_logins_in(**payload)
     client = _client()
     previous = await client.get_object(product_set_id, fields=PRODUCT_SET_FIELDS)
-    await client.update_object(product_set_id, data=payload)
     previous_values = {key: previous.get(key) for key in payload}
     previous_values["product_count"] = previous.get("product_count")
+    attach(previous=previous_values)
+    await client.update_object(product_set_id, data=payload)
     return mutation_response(
         action="update_product_set",
         target={"product_set_id": product_set_id},
@@ -3289,11 +3310,13 @@ async def update_product_set(
 
 @mcp_server.tool()
 @_masked
-async def delete_product_set(product_set_id: str) -> dict[str, Any]:
-    """Delete a product set; its products stay in the catalog. Use only on explicit request. Meta refuses while an active ad uses the set."""
+@rehearsable
+async def delete_product_set(product_set_id: str, dry_run: bool = False) -> dict[str, Any]:
+    """Delete a product set; its products stay in the catalog. Use only on explicit request. Meta refuses while an active ad uses the set. dry_run reads the object and deletes nothing."""
     product_set_id = _require(product_set_id, "product_set_id")
     client = _client()
     previous = await client.get_object(product_set_id, fields=PRODUCT_SET_FIELDS)
+    attach(previous=previous)
     result = await client.delete_object(product_set_id)
     response = mutation_response(
         action="delete_product_set",
