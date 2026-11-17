@@ -201,6 +201,14 @@ def test_every_guarded_tool_has_a_case_that_runs_it_against_the_http_layer() -> 
 # from it: exception classes, to catch a failed read.
 HTTPX_ELSEWHERE = {"tools/activity.py": {"HTTPError"}}
 OTHER_WAYS_OUT = {"requests", "aiohttp", "urllib3", "socket", "ssl", "websockets", "http.client", "urllib.request", "httpcore"}
+# Library names that are not ordinary words, so that even as text (a name handed to an
+# importer) they are refused. "requests", "socket" and "ssl" are ordinary words and keys.
+LIBRARY_NAMES_NEVER_ORDINARY_TEXT = {"httpx", "httpcore", "aiohttp", "urllib3", "websockets", "http.client", "urllib.request"}
+# argument_privacy.py names the HTTP libraries' loggers, to keep argument values out of their
+# logs; build_info.py names installed packages, to report their versions.
+NAMES_NETWORK_LIBRARIES_AS_TEXT = {"argument_privacy.py", "build_info.py"}
+# Calls that open a connection without an HTTP library.
+RAW_CONNECTIONS = {"open_connection", "create_connection", "urlopen", "start_tls", "start_server"}
 
 
 def _source_problems(source: str, where: str) -> list[str]:
@@ -241,11 +249,28 @@ def _source_problems(source: str, where: str) -> list[str]:
                 ]
         elif isinstance(node, ast.Call):
             called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-            named = [arg.value for arg in node.args if isinstance(arg, ast.Constant) and isinstance(arg.value, str)]
+            given = list(node.args) + [keyword.value for keyword in node.keywords]
+            named = [arg.value for arg in given if isinstance(arg, ast.Constant) and isinstance(arg.value, str)]
             if called in {"import_module", "__import__"} and any(
                 name.split(".")[0] in OTHER_WAYS_OUT | {"httpx"} or name in OTHER_WAYS_OUT for name in named
             ):
                 problems.append(f"{where}: {called}({named[0]!r})")
+            if called in RAW_CONNECTIONS:
+                problems.append(f"{where}: line {node.lineno} calls {called}")
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and (
+            (node.value.id, node.attr) in {("urllib", "request"), ("http", "client")}
+        ):
+            problems.append(f"{where}: line {node.lineno} uses {node.value.id}.{node.attr}")
+        elif (
+            isinstance(node, ast.Constant) and isinstance(node.value, str)
+            and where not in NAMES_NETWORK_LIBRARIES_AS_TEXT
+            and any(
+                node.value.strip() == name or node.value.strip().startswith(name + ".")
+                for name in LIBRARY_NAMES_NEVER_ORDINARY_TEXT
+            )
+        ):
+            # However it is then imported, a tool has no reason to spell one of these names.
+            problems.append(f"{where}: line {node.lineno} names {node.value.strip()!r}")
         elif isinstance(node, ast.Subscript):
             target = node.value
             is_sys_modules = (
@@ -310,6 +335,13 @@ def test_only_the_graph_client_can_send_a_request() -> None:
         "from httpx import HTTPError\n",
         "import httpx as h\nclient = h\n",
         "import importlib\nh = importlib.import_module('httpx')\n",
+        "import importlib\nh = importlib.import_module(name='httpx')\n",
+        "from importlib import import_module as load\nh = load('httpx')\n",
+        "h = __import__(name='httpx')\n",
+        "import urllib\nurllib.request.urlopen('https://example.invalid')\n",
+        "import http\nc = http.client.HTTPSConnection('example.invalid')\n",
+        "import asyncio\nasync def f():\n    await asyncio.open_connection('example.invalid', 443, ssl=True)\n",
+        "NAME = 'httpx'\n",
         "h = __import__('httpx')\n",
         "import sys\nh = sys.modules['httpx']\n",
         "import requests\n",
