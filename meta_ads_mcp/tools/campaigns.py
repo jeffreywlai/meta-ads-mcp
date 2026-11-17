@@ -29,6 +29,7 @@ from meta_ads_mcp.normalize import (
     read_collection_page,
     same_object_id,
 )
+from meta_ads_mcp.rehearsal import attach, rehearsable, rehearsing
 from meta_ads_mcp.schemas import creation_response, mutation_response
 from meta_ads_mcp.tool_types import (
     BidConstraints,
@@ -788,6 +789,7 @@ async def create_campaign(
 
 
 @mcp_server.tool()
+@rehearsable
 async def update_campaign(
     campaign_id: str,
     name: str | None = None,
@@ -800,8 +802,9 @@ async def update_campaign(
     start_time: ScheduleTime | None = None,
     stop_time: ScheduleTime | None = None,
     adlabels: list[dict[str, Any]] | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Use this when the user already has a campaign id and wants to change core campaign settings. Budgets and spend_cap are in major units of the account currency (Meta's spend cap minimum is about 100 USD). start_time and stop_time take an ISO 8601 time with a UTC offset or Unix seconds; one given alone is checked against the stored other one. Meta takes a campaign's schedule from its ad sets and may not store these, so after the update they are read back into stored_schedule, and a time Meta did not store is listed under sent, not current, with a warning. adlabels (a list of {"name": ...} or {"id": ...}) replaces the campaign's whole label set, so include any label to keep; an empty list removes every label. The prior value of each named field is returned in previous. A named parameter and the same key inside params cannot both be given. daily_budget, lifetime_budget and spend_cap are refused inside params, where Meta would read them in minor units; use the named parameters."""
+    """Use this when the user already has a campaign id and wants to change core campaign settings. Budgets and spend_cap are in major units of the account currency (Meta's spend cap minimum is about 100 USD). start_time and stop_time take an ISO 8601 time with a UTC offset or Unix seconds; one given alone is checked against the stored other one. Meta takes a campaign's schedule from its ad sets and may not store these, so after the update they are read back into stored_schedule, and a time Meta did not store is listed under sent, not current, with a warning. adlabels (a list of {"name": ...} or {"id": ...}) replaces the campaign's whole label set, so include any label to keep; an empty list removes every label. The prior value of each named field is returned in previous. A named parameter and the same key inside params cannot both be given. daily_budget, lifetime_budget and spend_cap are refused inside params, where Meta would read them in minor units; use the named parameters. dry_run returns what would be sent and sends nothing."""
     named = {"spend_cap": spend_cap, "start_time": start_time, "stop_time": stop_time, "adlabels": adlabels}
     reject_named_and_params(named, params, money=("spend_cap",))
     reject_money_in_params(params, _CAMPAIGN_MONEY_FIELDS)
@@ -942,6 +945,14 @@ async def update_campaign(
                 incomplete[key] = note
         else:
             previous_response[key] = previous.get(key)
+    # A rehearsal stops at the update below; it shows what was read, in the real response's form.
+    attach(previous=previous_response)
+    if unavailable:
+        attach(previous_unavailable=unavailable)
+    if incomplete:
+        attach(previous_incomplete=incomplete)
+    if spend_cap is not None:
+        attach(money_units=f"major units of the ad account currency ({currency})")
     await client.update_object(campaign_id, data=payload)
     sent_schedule = {key: payload[key] for key in _CAMPAIGN_SCHEDULE_FIELDS if key in payload}
     schedule_fields: dict[str, Any] = {}
@@ -967,10 +978,18 @@ async def update_campaign(
     return response
 
 
+# Read under a rehearsal only, to show what a delete would remove: a short subset of the
+# fields get_campaign requests by default.
+_DELETE_PREVIEW_FIELDS = ["id", "name", "status", "effective_status", "account_id"]
+
+
 @mcp_server.tool()
-async def delete_campaign(campaign_id: str) -> dict[str, Any]:
-    """Use this only when the user explicitly wants to delete a campaign rather than pause it."""
+@rehearsable
+async def delete_campaign(campaign_id: str, dry_run: bool = False) -> dict[str, Any]:
+    """Use this only when the user explicitly wants to delete a campaign rather than pause it. dry_run reads the object and deletes nothing."""
     client = get_graph_api_client()
+    if rehearsing():
+        attach(previous=await client.get_object(campaign_id, fields=_DELETE_PREVIEW_FIELDS))
     result = await client.delete_object(campaign_id)
     return {
         "ok": True,
