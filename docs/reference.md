@@ -450,12 +450,13 @@ Things to know:
 - Customer rows are never shown: a rehearsal of `add_audience_users` or
   `remove_audience_users` shows the schema, the number of rows in the first
   batch, and under `upload` the totals for the whole upload.
-- Passwords are hidden as they are in the real responses. So is an
-  `access_token`, `appsecret_proof` or `client_secret`, whether given as a field
-  inside `params` or written into a web address (an image address ending
-  `?access_token=...`, for example). Only the value is replaced; the rest of
-  the address is shown as it would be sent, and the real request is unchanged.
-  Other values in an address, such as a signature in a signed link, are shown.
+- Passwords are hidden as they are in the real responses, and so is an
+  `access_token`, `appsecret_proof` or `client_secret` given as a field inside
+  `params`.
+- Text is shown exactly as it would be sent. That includes a web address with
+  its whole query, so an address that carries a token or a signature in its
+  query (a signed image link, for example) shows it in the rehearsal, as it
+  does in the tool call itself.
 - `dry_run` and `validate_only` are arguments of the tool. Inside `params` they
   are refused, on every write tool whose `params` holds extra Graph fields:
   Meta has no field of either name, and sending one on would make the change

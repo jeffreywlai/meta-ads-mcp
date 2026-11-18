@@ -32,7 +32,6 @@ from __future__ import annotations
 import copy
 import functools
 import inspect
-import re
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -98,42 +97,22 @@ def attach(**fields: Any) -> None:
 
 
 # Fields that authenticate a request. A caller can put one in a tool's params; the real
-# response never shows it, so a rehearsal does not either. As a field name, only the
-# request's own fields are looked at: deeper down, the same name is the caller's data (a key
-# in a feed rule's mapping, for example), which a rehearsal must show as it would be sent.
+# response never shows it, so a rehearsal does not either. Only the request's own fields
+# are looked at: deeper down, the same name is the caller's data (a key in a feed rule's
+# mapping, for example), which a rehearsal must show as it would be sent.
+#
+# Text is never rewritten. A web address is shown whole, query included, because the
+# caller gave it and a rehearsal's job is to show what would be sent. Hiding name=value
+# pairs inside text would change ordinary ad copy, cannot follow every layer of encoding,
+# and takes away the "@" that the feed tools' own password masking looks for.
 _AUTH_FIELDS = frozenset({"access_token", "appsecret_proof", "client_secret"})
 _HIDDEN = "[redacted]"
-
-
-# The same three names written into text as name=value, as in the query of a web address
-# (an image address that carries access_token=..., for example). The value runs to the next
-# separator. Only the value is replaced, so the rest of the address is shown as it would be sent.
-_AUTH_NAMES = r"(?:access_token|appsecret_proof|client_secret)"
-_AUTH_IN_TEXT = re.compile(rf"(?i)(?<![A-Za-z0-9_])({_AUTH_NAMES}=)[^&#;\s\"'<>\\]+")
-# The same inside an address that is itself percent-encoded into another one's query.
-_AUTH_IN_ENCODED_TEXT = re.compile(
-    rf"(?i)((?:%3F|%26|^){_AUTH_NAMES}%3D)(?:(?!%26|%23)[^&#;\s\"'<>\\])+"
-)
-
-
-def _without_auth_in_text(value: Any) -> Any:
-    """A copy with every authentication value written into text, at any depth, replaced."""
-    if isinstance(value, str):
-        shown = _AUTH_IN_TEXT.sub(lambda match: match.group(1) + _HIDDEN, value)
-        return _AUTH_IN_ENCODED_TEXT.sub(lambda match: match.group(1) + _HIDDEN, shown)
-    if isinstance(value, dict):
-        return {key: _without_auth_in_text(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_without_auth_in_text(item) for item in value]
-    if isinstance(value, tuple):
-        return tuple(_without_auth_in_text(item) for item in value)
-    return value
 
 
 def _without_auth_fields(fields: dict[str, Any]) -> dict[str, Any]:
     """The request's fields with the value of each authentication field replaced."""
     return {
-        key: _HIDDEN if isinstance(key, str) and key.strip().lower() in _AUTH_FIELDS else _without_auth_in_text(value)
+        key: _HIDDEN if isinstance(key, str) and key.strip().lower() in _AUTH_FIELDS else value
         for key, value in fields.items()
     }
 

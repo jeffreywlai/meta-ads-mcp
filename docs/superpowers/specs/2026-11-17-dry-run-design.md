@@ -168,7 +168,7 @@ say when it applies.
   those decorators working: the implementer reads each and places `rehearsable`
   so that neither the argument-privacy layer nor error scrubbing changes.
 
-### Two rules added after the first review
+### What a rehearsal refuses, hides and shows
 
 - **A rehearsal option inside `params` is refused.** `dry_run` or
   `validate_only` as a key of a tool's `params` map would be sent on to Meta as
@@ -183,15 +183,19 @@ say when it applies.
   before the request is recorded. Deeper down the same name is the caller's
   data, such as a value in a feed rule's mapping, and is shown as it would be
   sent. The real request is unchanged.
-- **The same three names written into text are hidden too** (added after the
-  fourth review): `access_token=...`, `appsecret_proof=...` or
-  `client_secret=...` inside any text value of a recorded request, at any depth,
-  including a percent-encoded address inside another address. Only the value is
-  replaced. Other query values, such as the signature of a signed link, are
-  shown as they would be sent.
-- **The tests' check that only `graph_api.py` can send a request uses an
-  approved list of imports**, not a blocked list: a module the package does not
-  already import fails the test until it is checked and added.
+- **Text is never rewritten.** A web address is the caller's own argument and
+  already appears in the tool call; a rehearsal shows it whole, query included,
+  as the 12 older dry runs do. Hiding `access_token=...` and the like inside
+  text is not done: it changes ordinary ad copy (a rehearsal that shows
+  something other than what would be sent), cannot follow every layer of
+  encoding, and removes the `@` that the feed tools' own password masking looks
+  for.
+- **The tests' check that only `graph_api.py` can send a request** works from an
+  approved list of imports, limits the client parts of approved libraries, and
+  refuses raw connection functions by name. It exists to catch a new tool
+  written the ordinary way with an HTTP library of its own. It is not a proof
+  that no code can send: the guarantee that a rehearsal sends nothing comes
+  from the per-tool tests, which run every guarded tool against the HTTP layer.
 
 A rehearsal answer that is too large is saved to the export folder like any
 other large answer. That is the behaviour of every tool and is not a change at

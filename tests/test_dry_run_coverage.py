@@ -232,6 +232,13 @@ ONLY_THESE_PARTS = {
 }
 ONLY_THESE_NAMES = {"http": {"HTTPStatus"}}
 ONLY_IN_THESE_FILES = {"subprocess": {"schema_audit.py"}}
+# Parts of approved libraries that are clients: they exist to send requests.
+CLIENT_PARTS = {
+    "logging.handlers", "logging.config",
+    "fastmcp.client", "fastmcp.Client",
+    "mcp.client", "mcp.ClientSession",
+    "asyncio.subprocess",
+}
 
 
 def _unapproved_imports(node: object, where: str) -> list[str]:
@@ -263,15 +270,36 @@ def _unapproved_imports(node: object, where: str) -> list[str]:
         names = ONLY_THESE_NAMES.get(root)
         if names is not None and (module != root or name not in names):
             problems.append(f"{where}: {spelled}: only {sorted(names)} may be taken from {root}")
+        full = f"{module}.{name}" if name else module
+        if any(full == part or full.startswith(part + ".") or module == part or module.startswith(part + ".") for part in CLIENT_PARTS):
+            problems.append(f"{where}: {spelled}: a client part of {root}")
     return problems
+
+
+def _unapproved_by_name(name: str, where: str) -> list[str]:
+    """The same rules for a module imported by a name given as text."""
+    import ast
+
+    try:
+        node = ast.parse(f"import {name}").body[0]
+    except SyntaxError:
+        return []
+    return _unapproved_imports(node, where)
 
 
 def _source_problems(source: str, where: str) -> list[str]:
     """Ways a module could send a request without going through GraphAPIClient.request.
 
-    This is a tripwire for ordinary code, not a proof against code written to hide: it
-    reads imports (at any level, under any alias), every use of the httpx name, and
-    imports made by name through importlib, __import__ or sys.modules.
+    What this is for: a new tool written the ordinary way with an HTTP library of its own
+    (httpx, requests, aiohttp, urllib, a raw connection) instead of the Graph client would
+    send during a rehearsal, and this test fails for it. It reads imports (at any level,
+    under any alias, or by a name given as text), every use of the httpx name, and the
+    connection functions.
+
+    What it is not: a proof that no code can send. Python has more ways to reach the
+    network than a reading of source can list, inside approved libraries too. The guarantee
+    that a rehearsal sends nothing comes from the per-tool tests, which run every guarded
+    tool against the HTTP layer; this check only catches the ordinary mistake early.
     """
     import ast
 
@@ -312,6 +340,9 @@ def _source_problems(source: str, where: str) -> list[str]:
                 name.split(".")[0] in OTHER_WAYS_OUT | {"httpx"} or name in OTHER_WAYS_OUT for name in named
             ):
                 problems.append(f"{where}: {called}({named[0]!r})")
+            if called in {"import_module", "__import__"}:
+                for name in named:
+                    problems += _unapproved_by_name(name, where)
         elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and (
             (node.value.id, node.attr) in {("urllib", "request"), ("http", "client")}
         ):
@@ -430,6 +461,15 @@ def test_only_the_graph_client_can_send_a_request() -> None:
         "from importlib import import_module\n",
         "import subprocess\n",
         "import some_new_library\n",
+        "from logging.handlers import HTTPHandler\n",
+        "import logging.handlers\n",
+        "from logging import handlers\n",
+        "from fastmcp import Client\n",
+        "from fastmcp.client import Client\n",
+        "from mcp import ClientSession\n",
+        "from mcp.client.streamable_http import streamable_http_client\n",
+        "x = __import__('xmlrpc.client', fromlist=['ServerProxy'])\n",
+        "import importlib.metadata\nx = importlib.metadata.import_module('smtplib')\n",
         "h = __import__('httpx')\n",
         "import sys\nh = sys.modules['httpx']\n",
         "import requests\n",
@@ -616,59 +656,79 @@ def test_a_feed_rule_mapping_whose_values_are_named_like_authentication_fields_i
     assert result["would_send"]["data"]["params"] == mapping
 
 
-# ---- An authentication value written into a web address is not shown back. ----
+# ---- Text is shown as it would be sent; only a request's own authentication fields are hidden. ----
 
 
 @pytest.mark.parametrize(
-    ("given", "shown"),
+    "address",
     [
-        ("https://assets.example.invalid/hero.png?access_token=SECRETVALUE&format=png",
-         "https://assets.example.invalid/hero.png?access_token=[redacted]&format=png"),
-        ("https://assets.example.invalid/hero.png?format=png&ACCESS_TOKEN=SECRETVALUE#top",
-         "https://assets.example.invalid/hero.png?format=png&ACCESS_TOKEN=[redacted]#top"),
-        ("https://assets.example.invalid/hero.png?appsecret_proof=SECRETVALUE;v=2",
-         "https://assets.example.invalid/hero.png?appsecret_proof=[redacted];v=2"),
-        ("https://a.example.invalid/r?u=https%3A%2F%2Fb.example.invalid%2Fh.png%3Faccess_token%3DSECRETVALUE%26x%3D1",
-         "https://a.example.invalid/r?u=https%3A%2F%2Fb.example.invalid%2Fh.png%3Faccess_token%3D[redacted]%26x%3D1"),
-        # Not an authentication field: shown as it would be sent.
-        ("https://assets.example.invalid/hero.png?my_access_token=keep&format=png",
-         "https://assets.example.invalid/hero.png?my_access_token=keep&format=png"),
-        ("https://assets.example.invalid/hero.png?size=large&format=png",
-         "https://assets.example.invalid/hero.png?size=large&format=png"),
+        "https://assets.example.invalid/hero.png?access_token=VALUE&format=png",
+        "https://assets.example.invalid/hero.png?X-Amz-Signature=VALUE&X-Amz-Expires=600",
+        "https://p.example.invalid/i?url=https%3A%2F%2Fa.example.invalid%2Fh.png%3Faccess_token%3DVALUE",
     ],
 )
-def test_a_rehearsal_hides_an_authentication_value_inside_an_image_address(
-    monkeypatch: pytest.MonkeyPatch, given: str, shown: str
+def test_a_rehearsal_shows_an_image_address_whole_as_it_would_be_sent(
+    monkeypatch: pytest.MonkeyPatch, address: str
 ) -> None:
-    from dry_run_support import CannedGraph, run_tool
+    """A web address is the caller's own argument; a rehearsal shows it as sent, query included."""
+    from dry_run_support import CannedGraph, run_tool, would_send_of
     from meta_ads_mcp.tools import creatives
 
-    arguments = {"account_id": "123", "image_url": given, "name": "Hero"}
-    real = CannedGraph(monkeypatch, {"POST act_123/adimages": {"images": {"hero.png": {"hash": "abc", "url": "https://cdn.example.invalid/h.png"}}}})
+    arguments = {"account_id": "123", "image_url": address, "name": "Hero"}
+    answer = {"images": {"hero.png": {"hash": "abc", "url": "https://cdn.example.invalid/h.png"}}}
+    real = CannedGraph(monkeypatch, {"POST act_123/adimages": answer})
     run_tool(creatives.upload_creative_asset, arguments)
-    assert real.change_calls()[0].data["url"] == given, "the real request carries the address as given"
-
     rehearsed = CannedGraph(monkeypatch, {})
     result = run_tool(creatives.upload_creative_asset, {**arguments, "dry_run": True})
     rehearsed.assert_nothing_left()
-    assert result["would_send"]["data"]["url"] == shown
-    assert "SECRETVALUE" not in str(result)
-    assert arguments["image_url"] == given
+    assert result["would_send"] == would_send_of(real.change_calls()[0])
+    assert result["would_send"]["data"]["url"] == address
 
 
-def test_authentication_values_in_text_are_hidden_at_any_depth_and_in_json_text() -> None:
+def test_a_rehearsal_shows_ad_copy_exactly_as_it_would_be_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dry_run_support import CannedGraph, run_tool, would_send_of
+    from meta_ads_mcp.tools import creatives
+
+    message = "Learn OAuth. Our starter template uses access_token={{ACCESS_TOKEN}} as a placeholder."
+    arguments = {
+        "account_id": "123", "name": "OAuth guide",
+        "object_story_spec": {"page_id": "101", "link_data": {"link": "https://docs.example.invalid/oauth", "message": message}},
+    }
+    real = CannedGraph(monkeypatch, {"POST act_123/adcreatives": {"id": "456"}})
+    run_tool(creatives.create_ad_creative, arguments)
+    rehearsed = CannedGraph(monkeypatch, {})
+    result = run_tool(creatives.create_ad_creative, {**arguments, "dry_run": True})
+    rehearsed.assert_nothing_left()
+    assert result["would_send"] == would_send_of(real.change_calls()[0])
+    assert message in str(result["would_send"]["data"])
+
+
+def test_a_feed_rule_address_with_a_login_keeps_its_password_hidden_in_a_rehearsal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The feed tools' own masking hides the whole password, whatever text the password holds."""
+    from dry_run_support import CannedGraph, run_tool
+    from meta_ads_mcp.tools import catalog_feeds
+
+    address = "https://merchant:PRIVATEPREFIX-access_token=remaining@assets.example.invalid/fallback.jpg"
+    rehearsed = CannedGraph(monkeypatch, {})
+    result = run_tool(catalog_feeds.create_feed_rule, {
+        "feed_id": "101", "attribute": "image_link", "rule_type": "fallback_rule",
+        "params": {"user_default_value": address}, "dry_run": True,
+    })
+    rehearsed.assert_nothing_left()
+    assert "PRIVATEPREFIX" not in str(result) and "remaining" not in str(result)
+    assert "https://merchant:[redacted]@assets.example.invalid/fallback.jpg" in str(result)
+
+
+def test_only_a_requests_own_authentication_fields_are_hidden() -> None:
     from meta_ads_mcp import rehearsal
 
     fields = {
-        "name": "plain text about access_token = value",
-        "spec": {"link": "https://x.example.invalid/?client_secret=SECRETVALUE", "items": ["a?access_token=SECRETVALUE&b=1"]},
-        "encoded": '{"url": "https://x.example.invalid/p?access_token=SECRETVALUE"}',
-        "count": 3,
+        "access_token": "SECRET", " AppSecret_Proof ": "SECRET", "client_secret": "SECRET",
+        "name": "access_token=shown-as-sent",
+        "spec": {"access_token": "caller data, shown", "link": "https://x.example.invalid/?access_token=shown"},
     }
     shown = rehearsal._without_auth_fields(fields)
-    assert "SECRETVALUE" not in str(shown)
-    assert shown["name"] == fields["name"]
-    assert shown["spec"] == {"link": "https://x.example.invalid/?client_secret=[redacted]", "items": ["a?access_token=[redacted]&b=1"]}
-    assert shown["encoded"] == '{"url": "https://x.example.invalid/p?access_token=[redacted]"}'
-    assert shown["count"] == 3
-    assert "SECRETVALUE" in str(fields), "the caller's own values are not changed"
+    assert shown == {
+        "access_token": "[redacted]", " AppSecret_Proof ": "[redacted]", "client_secret": "[redacted]",
+        "name": fields["name"], "spec": fields["spec"],
+    }
