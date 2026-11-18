@@ -183,6 +183,15 @@ say when it applies.
   before the request is recorded. Deeper down the same name is the caller's
   data, such as a value in a feed rule's mapping, and is shown as it would be
   sent. The real request is unchanged.
+- **The same three names written into text are hidden too** (added after the
+  fourth review): `access_token=...`, `appsecret_proof=...` or
+  `client_secret=...` inside any text value of a recorded request, at any depth,
+  including a percent-encoded address inside another address. Only the value is
+  replaced. Other query values, such as the signature of a signed link, are
+  shown as they would be sent.
+- **The tests' check that only `graph_api.py` can send a request uses an
+  approved list of imports**, not a blocked list: a module the package does not
+  already import fails the test until it is checked and added.
 
 A rehearsal answer that is too large is saved to the export folder like any
 other large answer. That is the behaviour of every tool and is not a change at

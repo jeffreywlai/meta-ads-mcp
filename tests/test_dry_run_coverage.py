@@ -207,8 +207,63 @@ LIBRARY_NAMES_NEVER_ORDINARY_TEXT = {"httpx", "httpcore", "aiohttp", "urllib3", 
 # argument_privacy.py names the HTTP libraries' loggers, to keep argument values out of their
 # logs; build_info.py names installed packages, to report their versions.
 NAMES_NETWORK_LIBRARIES_AS_TEXT = {"argument_privacy.py", "build_info.py"}
-# Calls that open a connection without an HTTP library.
-RAW_CONNECTIONS = {"open_connection", "create_connection", "urlopen", "start_tls", "start_server"}
+# Functions that open a connection without an HTTP library. Refused by name: called, read as
+# an attribute, or imported, under any alias.
+RAW_CONNECTIONS = {
+    "open_connection", "create_connection", "urlopen", "start_tls", "start_server",
+    "connect_tcp", "open_unix_connection", "create_datagram_endpoint", "socketpair",
+}
+# Every module the package may import outside graph_api.py. A blocked list can only name the
+# libraries someone thought of, so this is an approved list instead: a module that is not here
+# fails the test until it has been checked as unable to send a request and added. None of
+# these can send one, with the limits below for the four that hold something that could.
+APPROVED_IMPORTS = {
+    "__future__", "argparse", "ast", "asyncio", "bisect", "collections", "contextlib", "contextvars",
+    "copy", "csv", "dataclasses", "datetime", "decimal", "difflib", "enum", "errno", "fcntl",
+    "functools", "hashlib", "hmac", "http", "importlib", "inspect", "io", "itertools", "json",
+    "logging", "math", "os", "pathlib", "re", "secrets", "stat", "subprocess", "sys", "tempfile",
+    "threading", "time", "traceback", "typing", "unicodedata", "urllib", "zoneinfo",
+    "meta_ads_mcp", "pydantic", "pydantic_core", "mcp", "fastmcp", "dotenv", "jsonschema", "httpx",
+}
+# Approved modules that hold something able to send or run a request: what may be taken from them.
+ONLY_THESE_PARTS = {
+    "urllib": {"urllib.parse"},
+    "importlib": {"importlib.metadata", "importlib.resources"},
+}
+ONLY_THESE_NAMES = {"http": {"HTTPStatus"}}
+ONLY_IN_THESE_FILES = {"subprocess": {"schema_audit.py"}}
+
+
+def _unapproved_imports(node: object, where: str) -> list[str]:
+    """Imports of a module that is not approved, or of a part of one that is not."""
+    import ast
+
+    problems: list[str] = []
+    if isinstance(node, ast.Import):
+        imported = [(alias.name, None) for alias in node.names]
+    elif node.level:  # a relative import stays inside the package
+        return []
+    else:
+        imported = [(node.module or "", alias.name) for alias in node.names]
+    for module, name in imported:
+        root = module.split(".")[0]
+        spelled = f"from {module} import {name}" if name else f"import {module}"
+        if root not in APPROVED_IMPORTS:
+            problems.append(f"{where}: {spelled}: {root} is not on the approved list")
+            continue
+        if where not in ONLY_IN_THESE_FILES.get(root, {where}):
+            problems.append(f"{where}: {spelled}: {root} is approved only in {sorted(ONLY_IN_THESE_FILES[root])}")
+        parts = ONLY_THESE_PARTS.get(root)
+        if parts is not None:
+            taken = module if module in parts or any(module.startswith(part + ".") for part in parts) else None
+            if taken is None and name and f"{module}.{name}" in parts:
+                taken = f"{module}.{name}"
+            if taken is None:
+                problems.append(f"{where}: {spelled}: only {sorted(parts)} may be taken from {root}")
+        names = ONLY_THESE_NAMES.get(root)
+        if names is not None and (module != root or name not in names):
+            problems.append(f"{where}: {spelled}: only {sorted(names)} may be taken from {root}")
+    return problems
 
 
 def _source_problems(source: str, where: str) -> list[str]:
@@ -225,6 +280,8 @@ def _source_problems(source: str, where: str) -> list[str]:
     problems: list[str] = []
     aliases: set[str] = set()
     for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            problems += _unapproved_imports(node, where)
         if isinstance(node, ast.Import):
             for alias in node.names:
                 root = alias.name.split(".")[0]
@@ -255,8 +312,6 @@ def _source_problems(source: str, where: str) -> list[str]:
                 name.split(".")[0] in OTHER_WAYS_OUT | {"httpx"} or name in OTHER_WAYS_OUT for name in named
             ):
                 problems.append(f"{where}: {called}({named[0]!r})")
-            if called in RAW_CONNECTIONS:
-                problems.append(f"{where}: line {node.lineno} calls {called}")
         elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and (
             (node.value.id, node.attr) in {("urllib", "request"), ("http", "client")}
         ):
@@ -280,6 +335,21 @@ def _source_problems(source: str, where: str) -> list[str]:
             key = node.slice.value if isinstance(node.slice, ast.Constant) else None
             if is_sys_modules and isinstance(key, str) and key.split(".")[0] in OTHER_WAYS_OUT | {"httpx"}:
                 problems.append(f"{where}: sys.modules[{key!r}]")
+    for node in ast.walk(tree):
+        named = (
+            node.attr if isinstance(node, ast.Attribute)
+            else node.id if isinstance(node, ast.Name)
+            else None
+        )
+        if named in RAW_CONNECTIONS:
+            problems.append(f"{where}: line {node.lineno} uses {named}")
+        if isinstance(node, ast.ImportFrom):
+            problems += [
+                f"{where}: line {node.lineno} imports {alias.name}"
+                for alias in node.names if alias.name in RAW_CONNECTIONS
+            ]
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.strip() in RAW_CONNECTIONS:
+            problems.append(f"{where}: line {node.lineno} names {node.value.strip()!r}")
     # Every use of the httpx name must be `<name>.<allowed exception class>`; anything else
     # (a client, a transport, getattr on the module, passing the module on) is refused.
     permitted_uses = {
@@ -342,6 +412,24 @@ def test_only_the_graph_client_can_send_a_request() -> None:
         "import http\nc = http.client.HTTPSConnection('example.invalid')\n",
         "import asyncio\nasync def f():\n    await asyncio.open_connection('example.invalid', 443, ssl=True)\n",
         "NAME = 'httpx'\n",
+        "async def f():\n    import anyio\n    await anyio.connect_tcp('example.invalid', 443, tls=True)\n",
+        "from asyncio import open_connection as connect\n",
+        "import asyncio\nconnect = asyncio.open_connection\n",
+        "import asyncio\nconnect = getattr(asyncio, 'open_connection')\n",
+        "import trio\n",
+        "import smtplib\n",
+        "import ftplib\n",
+        "import xmlrpc.client\n",
+        "import urllib\n",
+        "from urllib import request\n",
+        "from urllib import parse, request\n",
+        "import http\n",
+        "from http import client\n",
+        "from http import server\n",
+        "import importlib\n",
+        "from importlib import import_module\n",
+        "import subprocess\n",
+        "import some_new_library\n",
         "h = __import__('httpx')\n",
         "import sys\nh = sys.modules['httpx']\n",
         "import requests\n",
@@ -362,6 +450,38 @@ def test_the_source_check_allows_what_is_there_today() -> None:
     # The same code in a module that is not on the list is refused.
     assert _source_problems(allowed, "tools/example.py") != []
     assert _source_problems("import asyncio\nimport json\n", "tools/example.py") == []
+    for body in (
+        "from urllib.parse import urlsplit\n",
+        "import urllib.parse\n",
+        "from urllib import parse\n",
+        "from http import HTTPStatus\n",
+        "from importlib.metadata import version\n",
+        "from importlib.resources import files\n",
+        "from . import schemas\nfrom .errors import ValidationError\n",
+        "from meta_ads_mcp.errors import ValidationError\n",
+    ):
+        assert _source_problems(body, "tools/example.py") == [], body
+    assert _source_problems("import subprocess\n", "schema_audit.py") == []
+
+
+def test_the_approved_import_list_holds_nothing_unused() -> None:
+    """A name left on the list after its last import is gone would approve it for the future unseen."""
+    import ast
+    from pathlib import Path
+
+    import meta_ads_mcp
+
+    package = Path(meta_ads_mcp.__file__).parent
+    used: set[str] = set()
+    for path in package.rglob("*.py"):
+        if path.name == "graph_api.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                used |= {alias.name.split(".")[0] for alias in node.names}
+            elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+                used.add(node.module.split(".")[0])
+    assert APPROVED_IMPORTS == used
 
 
 # ---- dry_run or validate_only inside params is refused, never sent on as a field. ----
@@ -494,3 +614,61 @@ def test_a_feed_rule_mapping_whose_values_are_named_like_authentication_fields_i
     rehearsed.assert_nothing_left()
     assert result["would_send"] == sent
     assert result["would_send"]["data"]["params"] == mapping
+
+
+# ---- An authentication value written into a web address is not shown back. ----
+
+
+@pytest.mark.parametrize(
+    ("given", "shown"),
+    [
+        ("https://assets.example.invalid/hero.png?access_token=SECRETVALUE&format=png",
+         "https://assets.example.invalid/hero.png?access_token=[redacted]&format=png"),
+        ("https://assets.example.invalid/hero.png?format=png&ACCESS_TOKEN=SECRETVALUE#top",
+         "https://assets.example.invalid/hero.png?format=png&ACCESS_TOKEN=[redacted]#top"),
+        ("https://assets.example.invalid/hero.png?appsecret_proof=SECRETVALUE;v=2",
+         "https://assets.example.invalid/hero.png?appsecret_proof=[redacted];v=2"),
+        ("https://a.example.invalid/r?u=https%3A%2F%2Fb.example.invalid%2Fh.png%3Faccess_token%3DSECRETVALUE%26x%3D1",
+         "https://a.example.invalid/r?u=https%3A%2F%2Fb.example.invalid%2Fh.png%3Faccess_token%3D[redacted]%26x%3D1"),
+        # Not an authentication field: shown as it would be sent.
+        ("https://assets.example.invalid/hero.png?my_access_token=keep&format=png",
+         "https://assets.example.invalid/hero.png?my_access_token=keep&format=png"),
+        ("https://assets.example.invalid/hero.png?size=large&format=png",
+         "https://assets.example.invalid/hero.png?size=large&format=png"),
+    ],
+)
+def test_a_rehearsal_hides_an_authentication_value_inside_an_image_address(
+    monkeypatch: pytest.MonkeyPatch, given: str, shown: str
+) -> None:
+    from dry_run_support import CannedGraph, run_tool
+    from meta_ads_mcp.tools import creatives
+
+    arguments = {"account_id": "123", "image_url": given, "name": "Hero"}
+    real = CannedGraph(monkeypatch, {"POST act_123/adimages": {"images": {"hero.png": {"hash": "abc", "url": "https://cdn.example.invalid/h.png"}}}})
+    run_tool(creatives.upload_creative_asset, arguments)
+    assert real.change_calls()[0].data["url"] == given, "the real request carries the address as given"
+
+    rehearsed = CannedGraph(monkeypatch, {})
+    result = run_tool(creatives.upload_creative_asset, {**arguments, "dry_run": True})
+    rehearsed.assert_nothing_left()
+    assert result["would_send"]["data"]["url"] == shown
+    assert "SECRETVALUE" not in str(result)
+    assert arguments["image_url"] == given
+
+
+def test_authentication_values_in_text_are_hidden_at_any_depth_and_in_json_text() -> None:
+    from meta_ads_mcp import rehearsal
+
+    fields = {
+        "name": "plain text about access_token = value",
+        "spec": {"link": "https://x.example.invalid/?client_secret=SECRETVALUE", "items": ["a?access_token=SECRETVALUE&b=1"]},
+        "encoded": '{"url": "https://x.example.invalid/p?access_token=SECRETVALUE"}',
+        "count": 3,
+    }
+    shown = rehearsal._without_auth_fields(fields)
+    assert "SECRETVALUE" not in str(shown)
+    assert shown["name"] == fields["name"]
+    assert shown["spec"] == {"link": "https://x.example.invalid/?client_secret=[redacted]", "items": ["a?access_token=[redacted]&b=1"]}
+    assert shown["encoded"] == '{"url": "https://x.example.invalid/p?access_token=[redacted]"}'
+    assert shown["count"] == 3
+    assert "SECRETVALUE" in str(fields), "the caller's own values are not changed"
