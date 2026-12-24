@@ -229,6 +229,8 @@ def test_call_tool_lists_every_read_tool_and_no_write(monkeypatch, read_only) ->
             "spend impressions clicks results ctr cpc cpm cost_per_result conversion_rate roas reach",
         ),
         ("get_catalog_event_source_health", {"catalog_id": "1", "match_rate_threshold": 60}, "0 1"),
+        ("get_catalog_event_source_recommendations", {"catalog_id": "1", "match_rate_threshold": 60}, "0 1"),
+        ("list_user_assigned_catalogs", {"user_id": "1", "user_type": "AGENCY"}, "AGENCY business_id"),
         (
             "build_product_set_filter",
             {"catalog_id": "1", "conditions": [{"field": "price", "operator": "lt", "value": 50}]},

@@ -83,20 +83,20 @@ def test_a_history_page_that_times_out_is_requested_once(monkeypatch: pytest.Mon
     assert len(requests) == 1
 
 
-def test_a_history_page_is_requested_again_after_a_slow_server_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Only a timeout ends a page early: an error and its retry may together outlast one request's timeout."""
+def test_a_history_page_is_requested_again_after_a_server_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only a timeout ends a page early: the wait Meta asks for may outlast one request's timeout."""
     monkeypatch.setenv("META_REQUEST_TIMEOUT", "1")
+    monkeypatch.setenv("META_MAX_RETRIES", "1")
     reload_settings()
     answers = [
-        httpx.Response(500, headers={"Retry-After": "0"}, json={"error": {"message": "temporary", "code": 2}}),
+        httpx.Response(500, headers={"Retry-After": "2"}, json={"error": {"message": "temporary", "code": 2}}),
         httpx.Response(200, json={"data": []}),
     ]
 
-    async def slow(request: httpx.Request) -> httpx.Response:
-        await asyncio.sleep(0.6)
+    async def answer(request: httpx.Request) -> httpx.Response:
         return answers.pop(0)
 
-    assert _history_from(monkeypatch, slow)["items"] == []
+    assert _history_from(monkeypatch, answer)["items"] == []
     assert answers == []
 
 
