@@ -250,8 +250,9 @@ CALL_TOOL_GUIDE = (
     "To change something, find the tool with search_tools first. get_capabilities(tool_name='...') gives "
     "one tool's full schema and usage notes.\n\n"
     "In the list, ? marks an optional parameter and :int, :num, :bool, :list and :obj mark types; the rest "
-    "are strings, as ids always are. level is account, campaign, adset or ad. since and until are dates "
-    "such as 2026-12-01."
+    "are strings, as ids always are, and so are a list's items unless shown as list[obj] or list[list]. "
+    "level is account, campaign, adset or ad, though some tools take fewer. Where several ids are "
+    "optional, most tools take only one. since and until are dates such as 2026-12-01."
 )
 
 # For a parameter that accepts several types, the first one here is shown. A string comes before
@@ -259,20 +260,41 @@ CALL_TOOL_GUIDE = (
 _SIGNATURE_TYPES = {
     "array": ":list", "object": ":obj", "string": "", "integer": ":int", "number": ":num", "boolean": ":bool",
 }
+_ITEM_TYPES = {"object": "[obj]", "array": "[list]"}
+
+# What a model kept getting wrong from the types alone, in three offline runs of 72 requests
+# (2026-12-24). Other tools need no note: a refused call is told which values are accepted.
+_SIGNATURE_NOTES = {
+    "get_field_reference": "level: campaign, adset, ad or metric",
+    "list_pages": "source: user with no id, ad_account with account_id, or business with business_id",
+    "get_performance_trend": "metrics: spend, impressions, clicks, results, ctr, cpc, cpm, cost_per_result, "
+    "conversion_rate, roas or reach",
+    "detect_performance_anomalies": "metrics as in get_performance_trend",
+    "list_business_users": "user_type: EMPLOYEE, SYSTEM_USER or AGENCY",
+    "list_user_assigned_catalogs": "for a partner business: user_type AGENCY and your business_id",
+    "build_product_set_filter": "conditions: {field, operator, value}; for a price, field price_amount, the price x 100",
+    "get_catalog_event_source_health": "match_rate_threshold: above 0, at most 1",
+    "get_catalog_event_source_recommendations": "match_rate_threshold: above 0, at most 1",
+}
 
 
 def _signature(tool: Tool) -> str:
-    """Render one tool as name(required, optional?:type)."""
+    """Render one tool as name(required, optional?:type), with its note if it has one."""
     required = tool.parameters.get("required", [])
     properties = tool.parameters.get("properties", {})
 
     def parameter(name: str) -> str:
-        accepted = {choice.get("type") for choice in properties[name].get("anyOf", [properties[name]])}
-        shown = next((label for kind, label in _SIGNATURE_TYPES.items() if kind in accepted), "")
+        choices = {choice.get("type"): choice for choice in properties[name].get("anyOf", [properties[name]])}
+        kind = next((kind for kind in _SIGNATURE_TYPES if kind in choices), "string")
+        schema = choices.get(kind, {})
+        shown = _SIGNATURE_TYPES[kind] + _ITEM_TYPES.get((schema.get("items") or {}).get("type"), "")
+        if values := schema.get("enum"):
+            shown = f":{'|'.join(values)}"
         return f"{name}{'' if name in required else '?'}{shown}"
 
     ordered = sorted(properties, key=lambda name: name not in required)
-    return f"{tool.name}({', '.join(map(parameter, ordered))})"
+    note = _SIGNATURE_NOTES.get(tool.name)
+    return f"{tool.name}({', '.join(map(parameter, ordered))}){f' - {note}' if note else ''}"
 
 
 def read_tool_list(tools: Sequence[Tool]) -> str:

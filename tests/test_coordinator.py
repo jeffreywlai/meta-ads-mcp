@@ -196,7 +196,7 @@ def test_call_tool_lists_every_read_tool_and_no_write(monkeypatch, read_only) ->
     monkeypatch.setenv("META_READ_ONLY", read_only)
     reload_settings()
     description = next(tool for tool in asyncio.run(mcp_server.list_tools()) if tool.name == "call_tool").description
-    listed = dict(re.findall(r"^([a-z0-9_]+)\((.*)\)$", description, re.MULTILINE))
+    listed = dict(re.findall(r"^([a-z0-9_]+)\(([^)]*)\)", description, re.MULTILINE))
     registered = {t.name: t for t in mcp_server.local_provider._components.values() if hasattr(t, "parameters")}
     reads = {name for name, tool in registered.items() if tool.annotations.readOnlyHint}
 
@@ -207,10 +207,44 @@ def test_call_tool_lists_every_read_tool_and_no_write(monkeypatch, read_only) ->
         required = set(registered[name].parameters.get("required", []))
         assert shown == {p if p in required else f"{p}?" for p in registered[name].parameters["properties"]}, name
     assert "uid?," in listed["list_change_history"]  # accepts a number too, but an id is sent as a string
+    assert listed["get_ad"] == "ad_id, include_creative_summary?:bool, fields?:list"
+    batch = listed["create_async_insights_report_batch"]
+    for part in ("breakdown_sets:list[list]", "field_preset?:lean|full", "limit?:int", "filtering?:list[obj]"):
+        assert part in batch.split(", ")
 
     # Claude Code shows 16,384 characters of a tool found by tool search, 4,096 of one loaded up front.
     assert len(description) <= 16_384
     assert all(f"\n{name}(" in description[:4_096] for name in MOST_USED_READ_TOOLS)
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "values"),
+    [
+        ("get_field_reference", {"level": "?"}, "campaign adset ad metric"),
+        ("list_pages", {"source": "?"}, "user ad_account business"),
+        ("list_business_users", {"business_id": "1", "user_type": "?"}, "EMPLOYEE SYSTEM_USER AGENCY"),
+        (
+            "get_performance_trend",
+            {"level": "campaign", "object_id": "1", "metrics": ["?"]},
+            "spend impressions clicks results ctr cpc cpm cost_per_result conversion_rate roas reach",
+        ),
+        ("get_catalog_event_source_health", {"catalog_id": "1", "match_rate_threshold": 60}, "0 1"),
+        (
+            "build_product_set_filter",
+            {"catalog_id": "1", "conditions": [{"field": "price", "operator": "lt", "value": 50}]},
+            "price_amount 100",
+        ),
+    ],
+)
+def test_a_note_on_call_tool_names_what_the_tool_accepts(tool, arguments, values) -> None:
+    """The notes are written by hand, so hold each one against the tool's own refusal."""
+    description = next(t for t in asyncio.run(mcp_server.list_tools()) if t.name == "call_tool").description
+    note = re.search(rf"^{tool}\([^)]*\) - (.+)$", description, re.MULTILINE).group(1)
+    with pytest.raises(ToolError) as refused:
+        asyncio.run(mcp_server.call_tool("call_tool", {"name": tool, "arguments": arguments}))
+    for value in values.split():
+        assert re.search(rf"\b{value}\b", note), value
+        assert re.search(rf"\b{value}\b", str(refused.value)), value
 
 
 def test_call_tool_proxy_schema_documents_both_compatible_envelopes() -> None:
