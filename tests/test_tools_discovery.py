@@ -40,6 +40,21 @@ def test_account_currency_is_read_once_per_account(monkeypatch) -> None:
     assert reads == ["10", "act_1", "11", "12", "20", "act_2", "21"]
 
 
+def test_a_currency_answer_that_names_no_account_is_not_remembered(monkeypatch) -> None:
+    answers = [{"currency": "JPY"}, {"id": "act_1", "currency": "USD"}]
+
+    class Client:
+        async def get_object(self, object_id, *, fields=None, params=None):
+            if object_id == "act_1":
+                return answers.pop(0)
+            return {"id": object_id, "account_id": "1", "daily_budget": "1250"}
+
+    monkeypatch.setattr(discovery, "get_graph_api_client", Client)
+    shown = [asyncio.run(discovery.get_adset("10", fields=["daily_budget"]))["item"]["daily_budget"] for _ in range(3)]
+    assert shown == [1250, 12.5, 12.5]
+    assert answers == []
+
+
 @pytest.mark.parametrize("fields", [["id", "name"], "id,name"])
 def test_list_ads_accepts_lean_fields_without_currency_lookups(monkeypatch, fields) -> None:
     from meta_ads_mcp.coordinator import mcp_server
