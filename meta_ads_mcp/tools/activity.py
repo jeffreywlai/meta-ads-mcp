@@ -484,7 +484,11 @@ async def _read_history(
             stop_reason = "time_budget" if clock.monotonic() >= deadline else "byte_budget"
             break
         try:
-            async with asyncio.timeout(max(0.001, deadline - clock.monotonic())):
+            # One request timeout per page, so the client does not ask again for a page that timed
+            # out: in recorded use the same request timed out every time, whatever its limit, and
+            # only a shorter date window succeeded.
+            page_seconds = min(deadline - clock.monotonic(), get_settings().request_timeout)
+            async with asyncio.timeout(max(0.001, page_seconds)):
                 payload = await client.list_objects(scope.parent_id, "activities", fields=requested_fields, params=params)
             raw_items = payload.get("data")
             if not isinstance(raw_items, list) or any(not isinstance(item, dict) for item in raw_items):
@@ -492,7 +496,11 @@ async def _read_history(
         except (MetaAdsError, httpx.HTTPError, TimeoutError) as exc:
             if not pages:
                 if isinstance(exc, TimeoutError):
-                    raise ValidationError("The first history page timed out; no events were retrieved. Retry with a smaller date window or page limit.") from exc
+                    raise ValidationError(
+                        "The first history page timed out; no events were retrieved. Ask for a shorter date window, "
+                        "such as seven days at a time, and combine the parts. The same window with a lower limit is "
+                        "likely to time out again."
+                    ) from exc
                 raise
             stop_reason = "api_error"
             error = {"type": type(exc).__name__, "code": getattr(exc, "code", None),

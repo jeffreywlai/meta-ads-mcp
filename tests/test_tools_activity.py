@@ -54,6 +54,30 @@ class FakeActivityClient:
         }
 
 
+@pytest.mark.parametrize("tool", ["list_change_history", "export_change_history"])
+def test_a_history_page_that_times_out_is_requested_once(monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
+    from meta_ads_mcp import graph_api
+
+    monkeypatch.setenv("META_REQUEST_TIMEOUT", "0.05")
+    monkeypatch.setenv("META_MAX_RETRIES", "2")
+    reload_settings()
+    requests: list[str] = []
+
+    async def stall(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path)
+        await asyncio.sleep(5)
+        return httpx.Response(200, json={"data": []})
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(stall)) as http:
+            monkeypatch.setattr(graph_api.GraphAPIClient, "_get_shared_client", lambda self, base_url=None: http)
+            await getattr(activity, tool)(account_id="123", since="2026-10-01", until="2026-10-28")
+
+    with pytest.raises(ValidationError, match="shorter date window, such as seven days"):
+        asyncio.run(asyncio.wait_for(run(), timeout=2))
+    assert len(requests) == 1
+
+
 def test_list_change_history_defaults_to_configured_account(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("META_DEFAULT_ACCOUNT_ID", "123")
     reload_settings()
