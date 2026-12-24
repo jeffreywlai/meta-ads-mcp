@@ -10,6 +10,57 @@ from meta_ads_mcp.errors import MetaApiError, UnsupportedFeatureError
 from meta_ads_mcp.tools import discovery
 
 
+def test_account_currency_is_read_once_per_account(monkeypatch) -> None:
+    reads: list[str] = []
+    currencies = {"act_1": "USD", "act_2": "JPY"}
+
+    class Client:
+        failing = True
+
+        async def get_object(self, object_id, *, fields=None, params=None):
+            reads.append(object_id)
+            if object_id in currencies:
+                if self.failing:
+                    self.failing = False
+                    raise MetaApiError("temporary", status_code=500)
+                return {"id": object_id, "currency": currencies[object_id]}
+            return {"id": object_id, "account_id": object_id[0], "daily_budget": "1250"}
+
+    client = Client()
+    monkeypatch.setattr(discovery, "get_graph_api_client", lambda: client)
+
+    def budget(adset_id: str) -> float:
+        return asyncio.run(discovery.get_adset(adset_id, fields=["daily_budget"]))["item"]["daily_budget"]
+
+    with pytest.raises(MetaApiError):  # a failed read is not remembered
+        budget("10")
+    reads.clear()
+    assert [budget("10"), budget("11"), budget("12")] == [12.5, 12.5, 12.5]
+    assert [budget("20"), budget("21")] == [1250, 1250]
+    assert reads == ["10", "act_1", "11", "12", "20", "act_2", "21"]
+
+
+def test_a_currency_answer_that_names_no_account_serves_one_call_only(monkeypatch) -> None:
+    answers = [{"currency": "JPY"}, {"id": "act_1", "currency": "USD"}]
+
+    class Client:
+        async def get_object(self, object_id, *, fields=None, params=None):
+            return answers.pop(0)
+
+        async def list_objects(self, parent_id, edge, *, fields=None, params=None):
+            return {"data": [{"id": row, "account_id": "1", "daily_budget": "1250"} for row in ("10", "11")]}
+
+    monkeypatch.setattr(discovery, "get_graph_api_client", Client)
+
+    def shown() -> list[float]:
+        return [row["daily_budget"] for row in asyncio.run(discovery.list_adsets(account_id="1"))["items"]]
+
+    assert shown() == [1250, 1250]  # one answer for both rows, then forgotten
+    assert shown() == [12.5, 12.5]  # asked again, and now remembered
+    assert shown() == [12.5, 12.5]
+    assert answers == []
+
+
 @pytest.mark.parametrize("fields", [["id", "name"], "id,name"])
 def test_list_ads_accepts_lean_fields_without_currency_lookups(monkeypatch, fields) -> None:
     from meta_ads_mcp.coordinator import mcp_server

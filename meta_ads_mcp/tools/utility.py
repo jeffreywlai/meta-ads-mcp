@@ -24,6 +24,11 @@ from meta_ads_mcp.overflow import (
 
 MAX_INLINE_ARTIFACT_RESULT_BYTES = DEFAULT_ARTIFACT_RESULT_BYTES
 
+HOW_TO_RUN_A_TOOL = (
+    "Run a tool by name with call_tool. Its description lists every read tool with its parameters; "
+    "find a tool that changes something with search_tools first."
+)
+
 TOOL_GROUPS = {
     "discovery": [
         "list_ad_accounts",
@@ -868,7 +873,7 @@ def tool_routing_markdown() -> str:
     lines = [
         "# Tool Routing Guide",
         "",
-        "FastMCP 3.4.8 tool search is enabled. If the exact tool is not visible, use `search_tools` and then `call_tool`.",
+        HOW_TO_RUN_A_TOOL,
         "",
         "Use `get_capabilities(intent=...)` for a compact routing response.",
         "Use `get_capabilities(include_full_manifest=true)` only when the compact response is insufficient.",
@@ -1055,7 +1060,7 @@ async def get_capabilities(
             "notes": [
                 "Use the recommended_order list first and only fall back to avoid_unless_needed when the primary tools cannot answer the question.",
                 "For opportunity scans, prefer get_recommendations once before typed opportunity tools.",
-                "When the exact tool is not visible, use search_tools and then call_tool because FastMCP 3.4.8 tool search is enabled.",
+                HOW_TO_RUN_A_TOOL,
             ],
         }
 
@@ -1076,7 +1081,7 @@ async def get_capabilities(
     }
     notes = [
         "Use discovery and diagnostics before write operations.",
-        "FastMCP 3.4.8 tool search is enabled, so the server may expose search_tools and call_tool instead of the entire tool catalog up front.",
+        HOW_TO_RUN_A_TOOL,
         "compare_performance reuses the insights surface and avoids extra lookups when names are already present in insights rows.",
         "export_insights is a convenience wrapper over the core insights surface.",
         "Oversized tool responses return an opaque export_id; read_overflow_artifact returns parsed item pages by default or original JSON bytes with offset=0. Follow the issued continuation and delete_overflow_artifact when finished.",

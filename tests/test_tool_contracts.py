@@ -257,7 +257,7 @@ TOOL_OVERRIDES.update({
 class UniversalFakeClient:
     """Catch-all fake client used for smoke tests."""
 
-    async def list_objects(self, parent_id: str, edge: str, *, fields=None, params=None):
+    async def list_objects(self, parent_id: str, edge: str, *, fields=None, params=None, **options):
         if edge == "adaccounts":
             return {
                 "data": [

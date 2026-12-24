@@ -364,6 +364,7 @@ class GraphAPIClient:
         base_url: str | None = None,
         use_auth_header: bool = True,
         single_object: bool = False,
+        retry_timeouts: bool = True,
     ) -> dict[str, Any]:
         """Make a Graph API request with basic retries.
 
@@ -371,6 +372,9 @@ class GraphAPIClient:
         bare true, false or array is then not an object, and is refused as unreadable rather
         than wrapped: wrapped, it would look like an object with no fields, and a tool would
         take "field absent" for "not set".
+
+        retry_timeouts: False where a request that ran out of time would only do so again.
+        TimeoutError is then raised at once; every other failure is retried as usual.
         """
         _validate_endpoint(endpoint)
         _reject_method_override(params, "params")
@@ -415,6 +419,8 @@ class GraphAPIClient:
                         files=files,
                     )
             except (httpx.RequestError, TimeoutError) as exc:
+                if isinstance(exc, TimeoutError) and not retry_timeouts:
+                    raise
                 failure = type(exc).__name__
             if failure is not None:
                 delay = float(min(2**attempt, 60))
@@ -622,12 +628,13 @@ class GraphAPIClient:
         *,
         fields: FieldList | None = None,
         params: dict[str, Any] | None = None,
+        **options: Any,
     ) -> dict[str, Any]:
-        """Fetch an edge collection."""
+        """Fetch an edge collection. Any further option goes to request()."""
         query = dict(params or {})
         if serialized_fields := _serialize_fields(fields):
             query["fields"] = serialized_fields
-        return await self.request("GET", f"{_segment(parent_id)}/{_segment(edge)}", params=query)
+        return await self.request("GET", f"{_segment(parent_id)}/{_segment(edge)}", params=query, **options)
 
     async def update_object(
         self,

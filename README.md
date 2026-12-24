@@ -312,9 +312,10 @@ is a raw integer scaled by 10,000 (`30000` means a 3.0 ROAS floor).
 `list_change_history` preserves Meta's raw payment amounts in minor currency
 units and labels that convention; USD cents in activity payloads are not budget inputs.
 
-Compound `search_tools` queries can discover several requested operations at once.
-Client-side deferred-tool search can load the visible `search_tools` and `call_tool`
-wrappers; inner tools are then invoked through `call_tool(name=..., arguments=...)`.
+Tools run through `call_tool(name=..., arguments=...)`. Its description lists every
+read tool with its parameters, so a read needs no search first. Use `search_tools`
+to find a tool that changes something; one query can name several operations,
+separated by semicolons. A client that defers tools should load `call_tool`.
 Use `get_adset(fields=["id","name","effective_status","daily_budget","bid_amount"])`
 for a small preflight or read-back. The other single-entity reads also accept `fields`.
 
@@ -442,6 +443,19 @@ pipx run --no-cache --spec 'git+https://github.com/jeffreywlai/meta-ads-mcp.git@
 
 Replace `COMMIT_SHA` with the delivered commit before running this command.
 See [pipx run caching](https://pipx.pypa.io/latest/tutorial/run-applications.html#run-cache).
+
+Without a commit, `uvx` follows the default branch, and it never reads `uv.lock`, so
+two sessions can run different code and dependency versions. Pin the commit, and
+leave out packages published after a date:
+
+```bash
+uvx --exclude-newer 2026-12-24T00:00:00Z \
+  --from 'git+https://github.com/jeffreywlai/meta-ads-mcp.git@COMMIT_SHA' \
+  --python 3.12 run-meta-ads-mcp
+```
+
+Move both forward together when you want an update. A pinned server also starts
+without a network connection while it is still in uv's cache.
 This repository's changes do not update other computers or restart their clients.
 
 When `META_APP_SECRET` is set, authenticated Graph API requests using the
