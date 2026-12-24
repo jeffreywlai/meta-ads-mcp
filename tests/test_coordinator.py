@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import textwrap
@@ -185,6 +186,31 @@ def test_call_tool_proxy_accepts_alias_name_and_stringified_arguments(monkeypatc
         )
     )
     assert direct.structured_content["items"][0]["id"] == "adset_1"
+
+
+@pytest.mark.parametrize("read_only", ["false", "true"])
+def test_call_tool_lists_every_read_tool_and_no_write(monkeypatch, read_only) -> None:
+    from meta_ads_mcp.coordinator import MOST_USED_READ_TOOLS
+    from meta_ads_mcp.read_only import read_only_tool_names
+
+    monkeypatch.setenv("META_READ_ONLY", read_only)
+    reload_settings()
+    description = next(tool for tool in asyncio.run(mcp_server.list_tools()) if tool.name == "call_tool").description
+    listed = dict(re.findall(r"^([a-z0-9_]+)\((.*)\)$", description, re.MULTILINE))
+    registered = {t.name: t for t in mcp_server.local_provider._components.values() if hasattr(t, "parameters")}
+    reads = {name for name, tool in registered.items() if tool.annotations.readOnlyHint}
+
+    assert set(listed) == reads - {*ALWAYS_VISIBLE_TOOLS, "get_insights"}
+    assert set(listed) <= read_only_tool_names()
+    for name, signature in listed.items():
+        shown = {part.partition(":")[0] for part in signature.split(", ") if part}
+        required = set(registered[name].parameters.get("required", []))
+        assert shown == {p if p in required else f"{p}?" for p in registered[name].parameters["properties"]}, name
+    assert "uid?," in listed["list_change_history"]  # accepts a number too, but an id is sent as a string
+
+    # Claude Code shows 16,384 characters of a tool found by tool search, 4,096 of one loaded up front.
+    assert len(description) <= 16_384
+    assert all(f"\n{name}(" in description[:4_096] for name in MOST_USED_READ_TOOLS)
 
 
 def test_call_tool_proxy_schema_documents_both_compatible_envelopes() -> None:
