@@ -444,18 +444,18 @@ pipx run --no-cache --spec 'git+https://github.com/jeffreywlai/meta-ads-mcp.git@
 Replace `COMMIT_SHA` with the delivered commit before running this command.
 See [pipx run caching](https://pipx.pypa.io/latest/tutorial/run-applications.html#run-cache).
 
-`uvx` takes the newest commit at every start and does not read `uv.lock`, so two
-sessions can run different dependency versions. Pin the commit, and the date
-dependencies may come from:
+Without a commit, `uvx` follows the default branch, and it never reads `uv.lock`, so
+two sessions can run different code and dependency versions. Pin the commit, and
+leave out packages published after a date:
 
 ```bash
 uvx --exclude-newer 2026-12-24T00:00:00Z \
   --from 'git+https://github.com/jeffreywlai/meta-ads-mcp.git@COMMIT_SHA' \
-  --python 3.12 python -m meta_ads_mcp.stdio
+  --python 3.12 run-meta-ads-mcp
 ```
 
 Move both forward together when you want an update. A pinned server also starts
-without a network connection once its environment has been built.
+without a network connection while it is still in uv's cache.
 This repository's changes do not update other computers or restart their clients.
 
 When `META_APP_SECRET` is set, authenticated Graph API requests using the
