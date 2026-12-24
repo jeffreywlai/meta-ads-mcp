@@ -63,7 +63,8 @@ def test_only_an_exact_call_compiles_a_schema(monkeypatch) -> None:
     assert "`get_entity_insights`" in first_match("get entity insights; list ad sets")
     assert compiled == []
     assert "`get_creative`" in first_match("get_creative(creative_id='123')")
-    assert len(compiled) == 1
+    assert "`get_creative`" in first_match("get_creative(creative_id='456')")
+    assert len(compiled) == 1  # kept for the next exact call
 
 
 @pytest.mark.parametrize(
