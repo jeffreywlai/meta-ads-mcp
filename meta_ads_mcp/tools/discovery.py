@@ -9,7 +9,7 @@ from meta_ads_mcp.config import get_settings
 from meta_ads_mcp.coordinator import mcp_server
 from meta_ads_mcp.errors import MetaApiError, UnsupportedFeatureError, ValidationError
 from meta_ads_mcp.graph_api import get_graph_api_client, normalize_account_id
-from meta_ads_mcp.money import from_minor_units, resolve_account_currency
+from meta_ads_mcp.money import from_minor_units, known_account_currency
 from meta_ads_mcp.normalize import (
     blank_to_none,
     collection_fault,
@@ -174,7 +174,6 @@ async def _hydrate_and_normalize_monetary_fields(
     selected_fields: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Resolve entity currencies by account, then normalize their monetary fields."""
-    currency_by_account: dict[str, str] = {}
     for item in items:
         if not any(
             key in item and item.get(key) not in (None, "", "null")
@@ -189,12 +188,8 @@ async def _hydrate_and_normalize_monetary_fields(
                 "Meta did not return account_id, so monetary fields cannot be normalized."
             )
         account_id = normalize_account_id(str(raw_account_id))
-        currency = currency_by_account.get(account_id)
-        if currency is None:
-            currency = await resolve_account_currency(client, account_id)
-            currency_by_account[account_id] = currency
         item["account_id"] = account_id
-        item["currency"] = currency
+        item["currency"] = await known_account_currency(client, account_id)
     _normalize_monetary_fields(items)
     if selected_fields is not None:
         for item in items:

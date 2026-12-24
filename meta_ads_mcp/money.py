@@ -207,3 +207,21 @@ async def resolve_account_currency(client: ObjectReader, account_id: str | None)
         raise ValidationError(
             f"Could not resolve currency for ad account {normalized_account_id}."
         ) from exc
+
+
+# An ad account keeps one currency for life: choosing another in Ads Manager closes the account
+# and opens a new one (Meta Business Help Center, article 291404291014138, read 2026-12-24).
+_ACCOUNT_CURRENCIES: dict[str, str] = {}
+
+
+async def known_account_currency(client: ObjectReader, account_id: str) -> str:
+    """The account's currency for showing amounts, asked of Meta once per process.
+
+    Writes use resolve_account_currency, which asks every time: a wrong currency there
+    would change how much is spent.
+    """
+    key = normalize_account_id(account_id)
+    currency = _ACCOUNT_CURRENCIES.get(key)
+    if currency is None:
+        currency = _ACCOUNT_CURRENCIES[key] = await resolve_account_currency(client, key)
+    return currency
