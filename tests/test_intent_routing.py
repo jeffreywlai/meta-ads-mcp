@@ -24,10 +24,6 @@ class Contract:
     def validator(self) -> Draft202012Validator:
         return Draft202012Validator(self.schema)
 
-    @property
-    def partial_validator(self) -> Draft202012Validator:
-        return self.validator
-
 
 def _contract(
     name: str,
