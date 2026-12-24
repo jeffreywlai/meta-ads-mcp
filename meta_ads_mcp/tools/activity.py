@@ -484,12 +484,12 @@ async def _read_history(
             stop_reason = "time_budget" if clock.monotonic() >= deadline else "byte_budget"
             break
         try:
-            # One request timeout per page, so the client does not ask again for a page that timed
-            # out: in recorded use the same request timed out every time, whatever its limit, and
-            # only a shorter date window succeeded.
-            page_seconds = min(deadline - clock.monotonic(), get_settings().request_timeout)
-            async with asyncio.timeout(max(0.001, page_seconds)):
-                payload = await client.list_objects(scope.parent_id, "activities", fields=requested_fields, params=params)
+            async with asyncio.timeout(max(0.001, deadline - clock.monotonic())):
+                # In recorded use a history page that timed out did so every time, whatever its
+                # limit, and only a shorter date window succeeded, so it is not asked for again.
+                payload = await client.list_objects(
+                    scope.parent_id, "activities", fields=requested_fields, params=params, retry_timeouts=False
+                )
             raw_items = payload.get("data")
             if not isinstance(raw_items, list) or any(not isinstance(item, dict) for item in raw_items):
                 raise ValidationError("Meta returned an invalid activity collection.")

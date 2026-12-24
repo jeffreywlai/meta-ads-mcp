@@ -26,7 +26,7 @@ class FakeActivityClient:
         self.object_calls.append({"object_id": object_id, "fields": fields, "params": params})
         return {"id": object_id, "account_id": self.object_account_id}
 
-    async def list_objects(self, parent_id: str, edge: str, *, fields=None, params=None):
+    async def list_objects(self, parent_id: str, edge: str, *, fields=None, params=None, retry_timeouts=True):
         self.calls.append(
             {
                 "parent_id": parent_id,
@@ -54,10 +54,20 @@ class FakeActivityClient:
         }
 
 
-@pytest.mark.parametrize("tool", ["list_change_history", "export_change_history"])
-def test_a_history_page_that_times_out_is_requested_once(monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
+def _history_from(monkeypatch: pytest.MonkeyPatch, answer, tool: str = "list_change_history") -> dict:
+    """Run a history tool against a fake transport, through the real client and its retries."""
     from meta_ads_mcp import graph_api
 
+    async def run() -> dict:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as http:
+            monkeypatch.setattr(graph_api.GraphAPIClient, "_get_shared_client", lambda self, base_url=None: http)
+            return await getattr(activity, tool)(account_id="123", since="2026-10-01", until="2026-10-28")
+
+    return asyncio.run(run())
+
+
+@pytest.mark.parametrize("tool", ["list_change_history", "export_change_history"])
+def test_a_history_page_that_times_out_is_requested_once(monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
     monkeypatch.setenv("META_REQUEST_TIMEOUT", "0.05")
     monkeypatch.setenv("META_MAX_RETRIES", "2")
     reload_settings()
@@ -68,14 +78,26 @@ def test_a_history_page_that_times_out_is_requested_once(monkeypatch: pytest.Mon
         await asyncio.sleep(5)
         return httpx.Response(200, json={"data": []})
 
-    async def run() -> None:
-        async with httpx.AsyncClient(transport=httpx.MockTransport(stall)) as http:
-            monkeypatch.setattr(graph_api.GraphAPIClient, "_get_shared_client", lambda self, base_url=None: http)
-            await getattr(activity, tool)(account_id="123", since="2026-10-01", until="2026-10-28")
-
     with pytest.raises(ValidationError, match="shorter date window, such as seven days"):
-        asyncio.run(asyncio.wait_for(run(), timeout=2))
+        _history_from(monkeypatch, stall, tool)
     assert len(requests) == 1
+
+
+def test_a_history_page_is_requested_again_after_a_slow_server_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only a timeout ends a page early: an error and its retry may together outlast one request's timeout."""
+    monkeypatch.setenv("META_REQUEST_TIMEOUT", "1")
+    reload_settings()
+    answers = [
+        httpx.Response(500, headers={"Retry-After": "0"}, json={"error": {"message": "temporary", "code": 2}}),
+        httpx.Response(200, json={"data": []}),
+    ]
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0.6)
+        return answers.pop(0)
+
+    assert _history_from(monkeypatch, slow)["items"] == []
+    assert answers == []
 
 
 def test_list_change_history_defaults_to_configured_account(monkeypatch: pytest.MonkeyPatch) -> None:
