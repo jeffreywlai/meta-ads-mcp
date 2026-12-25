@@ -9,7 +9,7 @@ from meta_ads_mcp.config import get_settings
 from meta_ads_mcp.coordinator import mcp_server
 from meta_ads_mcp.errors import MetaApiError, UnsupportedFeatureError, ValidationError
 from meta_ads_mcp.graph_api import get_graph_api_client, normalize_account_id
-from meta_ads_mcp.money import from_minor_units, resolve_account_currency
+from meta_ads_mcp.money import from_minor_units, known_account_currency
 from meta_ads_mcp.normalize import (
     blank_to_none,
     collection_fault,
@@ -191,7 +191,7 @@ async def _hydrate_and_normalize_monetary_fields(
         account_id = normalize_account_id(str(raw_account_id))
         currency = currency_by_account.get(account_id)
         if currency is None:
-            currency = await resolve_account_currency(client, account_id)
+            currency = await known_account_currency(client, account_id)
             currency_by_account[account_id] = currency
         item["account_id"] = account_id
         item["currency"] = currency

@@ -485,14 +485,22 @@ async def _read_history(
             break
         try:
             async with asyncio.timeout(max(0.001, deadline - clock.monotonic())):
-                payload = await client.list_objects(scope.parent_id, "activities", fields=requested_fields, params=params)
+                # In recorded use a history page that timed out did so every time, whatever its
+                # limit, and only a shorter date window succeeded, so it is not asked for again.
+                payload = await client.list_objects(
+                    scope.parent_id, "activities", fields=requested_fields, params=params, retry_timeouts=False
+                )
             raw_items = payload.get("data")
             if not isinstance(raw_items, list) or any(not isinstance(item, dict) for item in raw_items):
                 raise ValidationError("Meta returned an invalid activity collection.")
         except (MetaAdsError, httpx.HTTPError, TimeoutError) as exc:
             if not pages:
                 if isinstance(exc, TimeoutError):
-                    raise ValidationError("The first history page timed out; no events were retrieved. Retry with a smaller date window or page limit.") from exc
+                    raise ValidationError(
+                        "The first history page timed out; no events were retrieved. Ask for a shorter date window, "
+                        "such as seven days at a time, and combine the parts. The same window with a lower limit is "
+                        "likely to time out again."
+                    ) from exc
                 raise
             stop_reason = "api_error"
             error = {"type": type(exc).__name__, "code": getattr(exc, "code", None),

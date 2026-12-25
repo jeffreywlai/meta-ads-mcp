@@ -182,6 +182,12 @@ def from_minor_units(
     return float(numeric / (Decimal(10) ** decimal_places))
 
 
+# Currencies Meta has given, by account id, for reads that only show amounts. They can be kept: an
+# ad account keeps one currency for life. Choosing another in Ads Manager closes the account and
+# opens a new one (Meta Business Help Center, article 291404291014138, read 2026-12-24).
+_ACCOUNT_CURRENCIES: dict[str, str] = {}
+
+
 async def resolve_account_currency(client: ObjectReader, account_id: str | None) -> str:
     """Fetch and validate currency from the owning Ad Account."""
     if not account_id or not str(account_id).strip():
@@ -202,8 +208,22 @@ async def resolve_account_currency(client: ObjectReader, account_id: str | None)
             "different ad account, so its currency was not used."
         )
     try:
-        return normalize_currency(account.get("currency"))
+        currency = normalize_currency(account.get("currency"))
     except ValidationError as exc:
         raise ValidationError(
             f"Could not resolve currency for ad account {normalized_account_id}."
         ) from exc
+    # An answer that does not say which account it is about is used once, not remembered.
+    if str(account.get("id")).removeprefix("act_") == normalized_account_id.removeprefix("act_"):
+        _ACCOUNT_CURRENCIES[normalized_account_id] = currency
+    return currency
+
+
+async def known_account_currency(client: ObjectReader, account_id: str) -> str:
+    """The account's currency for showing amounts: as Meta last gave it, or asked for now.
+
+    Tools that change spending use resolve_account_currency, which asks every time: a wrong
+    currency there would change how much is spent.
+    """
+    known = _ACCOUNT_CURRENCIES.get(normalize_account_id(account_id))
+    return known or await resolve_account_currency(client, account_id)

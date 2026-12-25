@@ -48,7 +48,7 @@ class HistoryClient:
             raise result
         return deepcopy(result)
 
-    async def list_objects(self, parent, edge, *, fields=None, params=None):
+    async def list_objects(self, parent, edge, *, fields=None, params=None, retry_timeouts=True):
         self.calls.append((parent, edge, list(fields), deepcopy(params)))
         result = self.pages[params.get("after")]
         if isinstance(result, Exception):

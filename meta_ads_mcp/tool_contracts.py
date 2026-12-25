@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any, Literal
 
 from jsonschema import FormatChecker
@@ -102,27 +103,22 @@ def _tool_effect(tool: Any, name: str) -> ToolEffect:
     )
 
 
-def _partial_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
-    """Retain argument constraints while making root fields optional."""
-    partial = dict(schema)
-    partial.pop("required", None)
-    return partial
-
-
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class ToolContract:
     """Coordinator-facing metadata for one live FastMCP tool."""
 
     name: str
     schema: Mapping[str, Any] = field(compare=False, hash=False, repr=False)
     effect: ToolEffect
-    validator: Any | None = field(default=None, compare=False, hash=False, repr=False)
-    partial_validator: Any | None = field(
-        default=None,
-        compare=False,
-        hash=False,
-        repr=False,
-    )
+
+    @cached_property
+    def validator(self) -> Any | None:
+        """The compiled schema, built on first use.
+
+        Only a search written as an exact call needs one. Compiling every tool's schema
+        up front added about a second to the first search of each session.
+        """
+        return _compile_validator(self.schema)
 
 
 def build_tool_contracts(tools: Sequence[Any]) -> dict[str, ToolContract]:
@@ -133,11 +129,5 @@ def build_tool_contracts(tools: Sequence[Any]) -> dict[str, ToolContract]:
         schema = getattr(tool, "parameters", None)
         if not name or not isinstance(schema, Mapping):
             continue
-        contracts[name] = ToolContract(
-            name=name,
-            schema=schema,
-            effect=_tool_effect(tool, name),
-            validator=_compile_validator(schema),
-            partial_validator=_compile_validator(_partial_schema(schema)),
-        )
+        contracts[name] = ToolContract(name=name, schema=schema, effect=_tool_effect(tool, name))
     return contracts

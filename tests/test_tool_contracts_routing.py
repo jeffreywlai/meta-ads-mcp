@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from meta_ads_mcp import tool_contracts
 from meta_ads_mcp.tool_contracts import build_tool_contracts
 
 
@@ -29,7 +30,7 @@ CAMPAIGN_SCHEMA: dict[str, Any] = {
 }
 
 
-def test_builds_compiled_full_and_partial_validators_from_live_schema() -> None:
+def test_builds_a_compiled_validator_from_live_schema() -> None:
     contract = build_tool_contracts(
         [FakeTool("get_campaign", CAMPAIGN_SCHEMA)]
     )["get_campaign"]
@@ -38,15 +39,32 @@ def test_builds_compiled_full_and_partial_validators_from_live_schema() -> None:
     assert contract.schema is CAMPAIGN_SCHEMA
     assert contract.effect == "read"
     assert contract.validator is not None
-    assert contract.partial_validator is not None
     assert contract.validator.is_valid({"campaign_id": "123", "limit": 5})
     assert not contract.validator.is_valid({"campaign_id": 123})
     assert not contract.validator.is_valid({"campaign_id": "abc"})
     assert not contract.validator.is_valid({})
-    assert contract.partial_validator.is_valid({})
-    assert contract.partial_validator.is_valid({"limit": 5})
-    assert not contract.partial_validator.is_valid({"limit": 0})
-    assert not contract.partial_validator.is_valid({"unknown": True})
+
+
+def test_only_an_exact_call_compiles_a_schema(monkeypatch) -> None:
+    """Compiling the whole catalog cost about a second on the first search of each session."""
+    import asyncio
+
+    from meta_ads_mcp import stdio  # noqa: F401 - registers every tool
+    from meta_ads_mcp.coordinator import TOOL_SEARCH_TRANSFORM, mcp_server
+
+    compiled: list[object] = []
+    compile_schema = tool_contracts._compile_validator
+    monkeypatch.setattr(tool_contracts, "_compile_validator", lambda schema: compiled.append(schema) or compile_schema(schema))
+    monkeypatch.setattr(TOOL_SEARCH_TRANSFORM, "_contract_cache_key", None, raising=False)
+
+    def first_match(query: str) -> str:
+        return asyncio.run(mcp_server.call_tool("search_tools", {"query": query})).content[0].text.splitlines()[1]
+
+    assert "`get_entity_insights`" in first_match("get entity insights; list ad sets")
+    assert compiled == []
+    assert "`get_creative`" in first_match("get_creative(creative_id='123')")
+    assert "`get_creative`" in first_match("get_creative(creative_id='456')")
+    assert len(compiled) == 1  # kept for the next exact call
 
 
 @pytest.mark.parametrize(
@@ -97,7 +115,6 @@ def test_malformed_schema_has_no_validator_and_cannot_be_treated_as_valid() -> N
     )["broken"]
 
     assert contract.validator is None
-    assert contract.partial_validator is None
 
 
 def test_live_catalog_exposes_read_and_write_contracts_with_exact_validation() -> None:

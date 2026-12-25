@@ -6,6 +6,7 @@ import asyncio
 
 import pytest
 
+from meta_ads_mcp import money
 from meta_ads_mcp.errors import MetaApiError
 from meta_ads_mcp.tools import execution
 
@@ -93,6 +94,15 @@ def test_update_adset_budget_requires_exactly_one_budget(monkeypatch) -> None:
         asyncio.run(
             execution.update_adset_budget(adset_id="adset_123", daily_budget=10.0, lifetime_budget=20.0)
         )
+
+
+def test_a_budget_change_asks_for_the_currency_even_when_one_is_remembered(monkeypatch) -> None:
+    """Reads may reuse a remembered currency; here a wrong one would send 50 instead of 5000."""
+    client = FakeExecutionClient()
+    monkeypatch.setattr(execution, "get_graph_api_client", lambda: client)
+    monkeypatch.setitem(money._ACCOUNT_CURRENCIES, "act_123", "JPY")
+    asyncio.run(execution.update_adset_budget(adset_id="adset_123", daily_budget=50.0))
+    assert client.updated_payloads == [("adset_123", {"daily_budget": 5000})]
 
 
 @pytest.mark.parametrize("daily_budget", [0, -1, float("nan")])

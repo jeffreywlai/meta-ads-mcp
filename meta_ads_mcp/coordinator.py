@@ -193,8 +193,17 @@ class IntentAwareBM25SearchTransform(BM25SearchTransform):
     def _make_search_tool(self) -> Tool:
         """The search tool only reads the catalogue; say so in its annotations."""
         return super()._make_search_tool().model_copy(
-            update={"annotations": SEARCH_TOOL_ANNOTATIONS}
+            update={"annotations": SEARCH_TOOL_ANNOTATIONS, "description": SEARCH_TOOL_DESCRIPTION}
         )
+
+    async def transform_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
+        """List every read tool on call_tool, so that a read needs no search first."""
+        return [
+            tool.model_copy(update={"description": f"{CALL_TOOL_GUIDE}\n\n{read_tool_list(tools)}"})
+            if tool.name == self._call_tool_name
+            else tool
+            for tool in await super().transform_tools(tools)
+        ]
 
     async def get_tool(self, name: str, call_next: Any, *, version: Any = None) -> Tool | None:
         """Resolve compatibility aliases even for clients that bypass call_tool."""
@@ -209,6 +218,102 @@ ALWAYS_VISIBLE_TOOLS = [
     "get_capabilities",
     "list_ad_accounts",
 ]
+
+# The read tools called most in recorded use (October to December 2026), with get_campaign and
+# get_adset so the campaign, ad set, ad ladder has no gap. They come first on call_tool because
+# Claude Code shows 4,096 characters of a tool it loads up front, and 16,384 of one it finds by
+# tool search.
+MOST_USED_READ_TOOLS = (
+    "get_entity_insights",
+    "get_ad",
+    "list_change_history",
+    "get_creative",
+    "list_adsets",
+    "list_ad_videos",
+    "export_change_history",
+    "list_ads",
+    "read_overflow_artifact",
+    "list_campaigns",
+    "get_campaign",
+    "get_adset",
+)
+
+SEARCH_TOOL_DESCRIPTION = (
+    "Find tools by describing the job; separate several needs with semicolons. Read tools are "
+    "already listed on call_tool, so this is mainly for finding tools that change something. "
+    "Each result line gives a tool's parameters."
+)
+
+CALL_TOOL_GUIDE = (
+    "Run one Meta Ads tool by name, for example call_tool(name='get_ad', arguments={'ad_id': '123'}). "
+    "The tools that read are listed below with their parameters: call them directly, without a search. "
+    "To change something, find the tool with search_tools first. get_capabilities(tool_name='...') gives "
+    "one tool's full schema and usage notes.\n\n"
+    "In the list, ? marks an optional parameter and :int, :num, :bool, :list and :obj mark types; the rest "
+    "are strings, as ids always are, and so are a list's items unless shown as list[obj] or list[list]. "
+    "level is account, campaign, adset or ad, though some tools take fewer. Where several ids are "
+    "optional, most tools take only one. since and until are dates such as 2026-12-01."
+)
+
+# For a parameter that accepts several types, the first one here is shown. A string comes before
+# a number because ids and dates that may be either are sent as strings.
+_SIGNATURE_TYPES = {
+    "array": ":list", "object": ":obj", "string": "", "integer": ":int", "number": ":num", "boolean": ":bool",
+}
+_ITEM_TYPES = {"object": "[obj]", "array": "[list]"}
+
+# What a model kept getting wrong from the types alone, in three offline runs of 72 requests
+# (2026-12-24). Other tools need no note: a refused call is told which values are accepted.
+_SIGNATURE_NOTES = {
+    "get_field_reference": "level: campaign, adset, ad or metric",
+    "list_pages": "source: user with no id, ad_account with account_id, or business with business_id",
+    "get_performance_trend": "metrics: spend, impressions, clicks, results, ctr, cpc, cpm, cost_per_result, "
+    "conversion_rate, roas or reach",
+    "detect_performance_anomalies": "metrics as in get_performance_trend",
+    "list_business_users": "user_type: EMPLOYEE, SYSTEM_USER or AGENCY",
+    "list_user_assigned_catalogs": "for a partner business: user_type AGENCY and your business_id",
+    "build_product_set_filter": "conditions: {field, operator, value}; for a price, field price_amount, the price x 100",
+    "get_catalog_event_source_health": "match_rate_threshold: above 0, at most 1",
+    "get_catalog_event_source_recommendations": "match_rate_threshold: above 0, at most 1",
+}
+
+
+def _signature(tool: Tool) -> str:
+    """Render one tool as name(required, optional?:type), with its note if it has one."""
+    required = tool.parameters.get("required", [])
+    properties = tool.parameters.get("properties", {})
+
+    def parameter(name: str) -> str:
+        choices = {choice.get("type"): choice for choice in properties[name].get("anyOf", [properties[name]])}
+        kind = next((kind for kind in _SIGNATURE_TYPES if kind in choices), "string")
+        schema = choices.get(kind, {})
+        shown = _SIGNATURE_TYPES[kind] + _ITEM_TYPES.get((schema.get("items") or {}).get("type"), "")
+        if values := schema.get("enum"):
+            shown = f":{'|'.join(values)}"
+        return f"{name}{'' if name in required else '?'}{shown}"
+
+    ordered = sorted(properties, key=lambda name: name not in required)
+    note = _SIGNATURE_NOTES.get(tool.name)
+    return f"{tool.name}({', '.join(map(parameter, ordered))}){f' - {note}' if note else ''}"
+
+
+def read_tool_list(tools: Sequence[Tool]) -> str:
+    """Every read tool's signature: the most used first, then the rest by subject."""
+    # Imported here because utility imports this module.
+    from meta_ads_mcp.tools.utility import TOOL_GROUPS
+
+    # get_insights is the older name of get_entity_insights; search results leave it out too.
+    omitted = {*ALWAYS_VISIBLE_TOOLS, "get_insights"}
+    signatures = {
+        tool.name: _signature(tool)
+        for tool in tools
+        if tool.annotations and tool.annotations.readOnlyHint and tool.name not in omitted
+    }
+    lines: list[str] = []
+    for title, names in {"most used": MOST_USED_READ_TOOLS, **TOOL_GROUPS}.items():
+        if section := [signatures.pop(name) for name in names if name in signatures]:
+            lines += [f"{title}:", *section]
+    return "\n".join(lines)
 
 
 def _first_sentence(text: str | None) -> str:
@@ -316,12 +421,12 @@ mcp_server = FastMCP(
     version="0.1.0",
     instructions=(
         "Optimization-first Meta Ads MCP server running on FastMCP 3.4.8. "
-        "Most tools are hidden behind the visible search_tools and call_tool "
-        "wrappers. Client ToolSearch should load those wrappers; inner names "
-        "such as update_adset_budget are not top-level deferred MCP tools. "
-        "Discover inner tools with search_tools, then execute their exact names "
-        "through call_tool. For example, search_tools(query='update ad set "
-        "budget; update campaign daily budget') discovers both budget tools; "
+        "Most tools run through call_tool: client ToolSearch should load it, "
+        "since inner names such as get_ad are not top-level deferred MCP tools. "
+        "Its description lists every read tool with its parameters: call those "
+        "directly. To change something, find the tool "
+        "with search_tools first. For example, search_tools(query='update ad set "
+        "budget; update campaign daily budget') finds both budget tools; "
         "then call_tool(name='update_adset_budget', arguments={'adset_id': "
         "'ID', 'daily_budget': 12.50}) sets a USD account's daily budget to "
         "$12.50. If you are unsure which tool to use, call "
