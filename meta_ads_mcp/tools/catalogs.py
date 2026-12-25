@@ -341,6 +341,10 @@ def _catalog_price(value: Any, field_name: str) -> int:
     return int(scaled)
 
 
+# Attached to a rehearsal that sends a price: would_send holds it as _catalog_price encodes it.
+_PRICE_UNITS = "price and sale_price in would_send are multiplied by 100, as Meta takes them: 12.50 is sent as 1250"
+
+
 def _reject_bool_price(value: Any) -> Any:
     """Refuse true/false before Pydantic's lax float coercion turns them into 1.0 or 0.0."""
     if isinstance(value, bool):
@@ -1706,6 +1710,7 @@ async def create_catalog_product(
         "brand": product.get("brand", OMIT),
     })
     payload = merge_graph_payload(typed, params)
+    attach(money_units=_PRICE_UNITS)
     result = await _client().create_edge_object(catalog_id, "products", data=payload)
     return creation_response(
         action="create_catalog_product",
@@ -1764,6 +1769,8 @@ async def update_catalog_product(
     unavailable.update({key: _REFUSED_PREVIOUS.format(field=key) for key in refused})
     # Under dry_run, the values read and the fields whose prior value could not be read.
     attach(previous=previous_values, **({"previous_unavailable": unavailable} if unavailable else {}))
+    if "price" in payload or "sale_price" in payload:
+        attach(money_units=_PRICE_UNITS)
     await client.update_object(product_id, data=payload)
     response = mutation_response(
         action="update_catalog_product",

@@ -182,6 +182,16 @@ def from_minor_units(
     return float(numeric / (Decimal(10) ** decimal_places))
 
 
+def dry_run_money_units(currency: str) -> str:
+    """For a rehearsal: previous is converted for reading, would_send is the request as Meta takes it."""
+    if currency_decimal_places(currency) == 0:
+        return f"previous and would_send are both in {currency}, which Meta takes in whole units"
+    return (
+        f"previous is in major units of the ad account currency ({currency}); would_send is in the minor "
+        "units Meta takes, so 12.50 is sent as 1250"
+    )
+
+
 # Currencies Meta has given, by account id, for reads that only show amounts. They can be kept: an
 # ad account keeps one currency for life. Choosing another in Ads Manager closes the account and
 # opens a new one (Meta Business Help Center, article 291404291014138, read 2026-12-24).

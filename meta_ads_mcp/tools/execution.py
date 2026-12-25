@@ -6,6 +6,7 @@ from meta_ads_mcp.coordinator import mcp_server
 from meta_ads_mcp.errors import ValidationError
 from meta_ads_mcp.graph_api import get_graph_api_client
 from meta_ads_mcp.money import (
+    dry_run_money_units,
     from_minor_units,
     resolve_account_currency,
     to_minor_units,
@@ -159,7 +160,7 @@ async def _update_budget(
             previous.get("lifetime_budget"), currency, field_name="lifetime_budget"
         ),
     }
-    attach(previous=previous_response)
+    attach(previous=previous_response, money_units=dry_run_money_units(currency))
     await client.update_object(object_id, data=data)
     return mutation_response(
         action=f"update_{object_type}_budget",
@@ -195,7 +196,7 @@ async def _update_bid_amount(
             previous.get("bid_amount"), currency, field_name="bid_amount"
         ),
     }
-    attach(previous=previous_response)
+    attach(previous=previous_response, money_units=dry_run_money_units(currency))
     await client.update_object(object_id, data={"bid_amount": encoded_bid_amount})
     return mutation_response(
         action=f"update_{object_type}_bid_amount",
@@ -253,6 +254,8 @@ async def _update_bid_strategy(
         "bid_constraints": previous.get("bid_constraints"),
     }
     attach(previous=previous_response)
+    if bid_amount is not None:
+        attach(money_units=dry_run_money_units(currency))
     await client.update_object(object_id, data=payload)
     return mutation_response(
         action=f"update_{object_type}_bid_strategy",

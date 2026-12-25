@@ -186,14 +186,28 @@ def test_delete_rehearsal_reads_the_object_and_the_real_delete_reads_nothing(
 def test_update_rehearsal_attaches_previous_in_the_form_the_real_response_uses(monkeypatch, tool, arguments, answers) -> None:
     check = assert_rehearsal_is_truthful(monkeypatch, tool, arguments, answers)
     assert check.rehearsal["previous"] == check.real_result["previous"]
+    sends_an_amount = bool({"daily_budget", "lifetime_budget", "bid_amount"} & set(arguments))
+    assert ("money_units" in check.rehearsal) == sends_an_amount
 
 
-def test_budget_rehearsal_previous_is_in_major_units(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("currency", "amount", "sent", "previous", "units"),
+    [
+        (
+            "USD", 12.5, 1250, 50.0,
+            "previous is in major units of the ad account currency (USD); would_send is in the minor units "
+            "Meta takes, so 12.50 is sent as 1250",
+        ),
+        ("JPY", 7500, 7500, 5000.0, "previous and would_send are both in JPY, which Meta takes in whole units"),
+    ],
+)
+def test_a_budget_rehearsal_says_which_unit_each_side_is_in(monkeypatch, currency, amount, sent, previous, units) -> None:
     check = assert_rehearsal_is_truthful(
-        monkeypatch, execution.update_adset_budget, {"adset_id": "123", "daily_budget": 12.5}, ANSWERS
+        monkeypatch, execution.update_adset_budget, {"adset_id": "123", "daily_budget": amount}, _read(STORED, currency)
     )
-    assert check.rehearsal["previous"] == {"daily_budget": 50.0, "lifetime_budget": None}
-    assert check.rehearsal["would_send"]["data"] == {"daily_budget": 1250}
+    assert check.rehearsal["previous"] == {"daily_budget": previous, "lifetime_budget": None}
+    assert check.rehearsal["would_send"]["data"] == {"daily_budget": sent}
+    assert check.rehearsal["money_units"] == units
 
 
 # Test 4: off means off. The requests and responses below are what these tools send and

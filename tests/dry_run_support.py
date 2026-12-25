@@ -315,7 +315,9 @@ def assert_rehearsal_is_truthful(
 
     Test 2 (nothing leaves): the rehearsal sent no request other than GET to the HTTP layer.
     Test 3 (the rehearsal is truthful): would_send equals the first change request the real
-    run passed to GraphAPIClient.request, after show when given.
+    run passed to GraphAPIClient.request, after show when given. An amount that is sent in
+    another unit than the caller gave must come with a word on units: previous shows amounts
+    in the caller's unit, so an unlabelled 1250 beside 50.0 reads as a raise.
     """
     assert "dry_run" not in arguments, "pass the arguments without dry_run; the check adds it"
     real = CannedGraph(monkeypatch, answers)
@@ -337,6 +339,11 @@ def assert_rehearsal_is_truthful(
     assert rehearsal["dry_run"] is True
     assert rehearsal["sent"] is False
     assert rehearsal["would_send"] == expected
+    converted = [
+        name for name, value in arguments.items()
+        if isinstance(value, (int, float)) and name in expected["data"] and expected["data"][name] != value
+    ]
+    assert not converted or "would_send" in rehearsal.get("money_units", ""), f"unit not stated for {converted}"
     assert rehearsal["message"].startswith("Nothing was changed at Meta.")
     assert_no_secrets(rehearsal)
     return RehearsalCheck(

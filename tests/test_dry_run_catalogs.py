@@ -364,9 +364,9 @@ def _attached(rehearsal: dict) -> dict:
     [case for case in CASES if case[0].__name__.startswith("create_")],
     ids=[case_id for case_id, case in zip(CASE_IDS, CASES) if case[0].__name__.startswith("create_")],
 )
-def test_create_rehearsal_attaches_nothing(monkeypatch, tool, arguments, answers, show) -> None:
+def test_create_rehearsal_attaches_only_the_unit_of_a_price(monkeypatch, tool, arguments, answers, show) -> None:
     check = assert_rehearsal_is_truthful(monkeypatch, tool, arguments, answers, show=show)
-    assert _attached(check.rehearsal) == {}
+    assert _attached(check.rehearsal) == ({"money_units": catalogs._PRICE_UNITS} if "price" in arguments else {})
 
 
 UPDATE_CASES = [case for case in CASES if case[0].__name__.startswith("update_")]
@@ -381,6 +381,8 @@ def test_update_rehearsal_attaches_previous_in_the_form_the_real_response_uses(
     expected = {"previous": check.real_result["previous"]}
     if "previous_unavailable" in check.real_result:
         expected["previous_unavailable"] = check.real_result["previous_unavailable"]
+    if {"price", "sale_price"} & set(arguments):
+        expected["money_units"] = catalogs._PRICE_UNITS
     assert _attached(check.rehearsal) == expected
 
 

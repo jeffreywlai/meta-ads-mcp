@@ -16,6 +16,7 @@ from meta_ads_mcp.field_reference import FIELD_REFERENCE
 from meta_ads_mcp.graph_api import get_graph_api_client, normalize_account_id
 from meta_ads_mcp.graph_payload import OMIT, add_validate_only, merge_graph_payload
 from meta_ads_mcp.money import (
+    dry_run_money_units,
     from_minor_units,
     resolve_account_currency,
     to_minor_units,
@@ -951,8 +952,8 @@ async def update_campaign(
         attach(previous_unavailable=unavailable)
     if incomplete:
         attach(previous_incomplete=incomplete)
-    if spend_cap is not None:
-        attach(money_units=f"major units of the ad account currency ({currency})")
+    if any(value is not None for value in (daily_budget, lifetime_budget, spend_cap)):
+        attach(money_units=dry_run_money_units(currency))
     await client.update_object(campaign_id, data=payload)
     sent_schedule = {key: payload[key] for key in _CAMPAIGN_SCHEDULE_FIELDS if key in payload}
     schedule_fields: dict[str, Any] = {}

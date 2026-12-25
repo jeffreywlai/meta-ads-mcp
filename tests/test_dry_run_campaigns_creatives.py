@@ -355,7 +355,7 @@ def test_delete_preview_fields_are_ones_the_matching_get_tool_already_requests()
 
 
 UPDATE_CAMPAIGN_CASES = [case for case in CASES if case[0] is campaigns.update_campaign]
-QUALIFIERS = ("previous_unavailable", "previous_incomplete", "money_units")
+QUALIFIERS = ("previous_unavailable", "previous_incomplete")
 
 
 @pytest.mark.parametrize(
@@ -374,6 +374,8 @@ def test_update_campaign_rehearsal_attaches_previous_in_the_real_response_form(
     assert "stored_schedule" not in check.rehearsal
     expected_keys = {"ok", "action", "dry_run", "sent", "would_send", "previous", "message"}
     expected_keys |= {key for key in QUALIFIERS if key in check.real_result}
+    if {"daily_budget", "lifetime_budget", "spend_cap"} & set(arguments):
+        expected_keys.add("money_units")
     assert set(check.rehearsal) == expected_keys
 
 
@@ -399,7 +401,8 @@ def test_update_campaign_rehearsal_exact_response(monkeypatch) -> None:
             "spend_cap": None,
         },
         "previous_unavailable": {"spend_cap": "Meta returned no value for it; it may not have been set."},
-        "money_units": "major units of the ad account currency (USD)",
+        "money_units": "previous is in major units of the ad account currency (USD); would_send is in the minor "
+        "units Meta takes, so 12.50 is sent as 1250",
         "message": _message(campaigns.update_campaign),
     }
 

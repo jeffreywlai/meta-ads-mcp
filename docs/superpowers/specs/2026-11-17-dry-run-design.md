@@ -148,6 +148,11 @@ say when it applies.
   retired and a rehearsal cannot find that out.
 - Tools attach, next to `previous`, the fields their real response uses to
   qualify it (for example `previous_unavailable`).
+- **Units.** `previous` is converted to major units, as in the real response.
+  `would_send` is the request itself, so an amount in it is in the units Meta
+  takes. A rehearsal that sends an amount attaches `money_units`, a sentence
+  saying which side is in which. Without it, a budget cut from 50.0 to 12.50
+  shows `1250` beside `50.0` and reads as a raise.
 - No other new reads are added.
 
 ### Secrets and customer data
