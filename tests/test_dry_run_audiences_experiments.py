@@ -208,6 +208,11 @@ CASES = [
         {"study_id": "123", "params": {"cooldown_start_time": FUTURE_START_TS, "confidence_level": 90}},
         _study_answers(RUNNING_STUDY),
     ),
+    (
+        experiments.update_ad_study,
+        {"study_id": "123", "params": {"creative_test_config": {"daily_budget": 15000}}},
+        _study_answers(RUNNING_STUDY),
+    ),
     # cancel_ad_study: one GET, then a DELETE (not started) or a POST of end_time (running).
     (experiments.cancel_ad_study, {"study_id": "123"}, _study_answers(SCHEDULED_STUDY)),
     (experiments.cancel_ad_study, {"study_id": "123"}, _study_answers(RUNNING_STUDY)),

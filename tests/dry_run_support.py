@@ -303,6 +303,22 @@ class RehearsalCheck:
     expected_would_send: dict[str, Any] = field(default_factory=dict)
 
 
+# Fields that hold an amount of money, in a request or in what a tool read. base_price_amount (hotels)
+# is left out: Meta does not state its unit.
+_AMOUNT_FIELD = re.compile(r"(^|_)(budget|bid_amount|spend_cap|price)s?$|^(sale_)?price_amount$")
+
+
+def shows_an_amount(value: Any, field: str = "") -> bool:
+    """Whether a money field holds a number at any depth. Text such as "$10.00" states its own unit."""
+    if isinstance(value, str) and value.lstrip().startswith("{"):
+        value = json.loads(value)  # a product set filter, which Meta can return as JSON text
+    if isinstance(value, dict):
+        return any(shows_an_amount(item, field if _AMOUNT_FIELD.search(field) else str(key)) for key, item in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(shows_an_amount(item, field) for item in value)
+    return isinstance(value, (int, float)) and _AMOUNT_FIELD.search(field) is not None
+
+
 def assert_rehearsal_is_truthful(
     monkeypatch: pytest.MonkeyPatch,
     tool: Callable[..., Any],
@@ -315,9 +331,9 @@ def assert_rehearsal_is_truthful(
 
     Test 2 (nothing leaves): the rehearsal sent no request other than GET to the HTTP layer.
     Test 3 (the rehearsal is truthful): would_send equals the first change request the real
-    run passed to GraphAPIClient.request, after show when given. An amount that is sent in
-    another unit than the caller gave must come with a word on units: previous shows amounts
-    in the caller's unit, so an unlabelled 1250 beside 50.0 reads as a raise.
+    run passed to GraphAPIClient.request, after show when given. Every amount shown must come
+    with its unit (without it, 1250 beside 50.0 reads as a raise), and no note may say that
+    the change was made.
     """
     assert "dry_run" not in arguments, "pass the arguments without dry_run; the check adds it"
     real = CannedGraph(monkeypatch, answers)
@@ -339,12 +355,8 @@ def assert_rehearsal_is_truthful(
     assert rehearsal["dry_run"] is True
     assert rehearsal["sent"] is False
     assert rehearsal["would_send"] == expected
-    converted = [
-        name for name, value in arguments.items()
-        if isinstance(value, (int, float)) and name in expected["data"] and expected["data"][name] != value
-    ]
-    assert not converted or "would_send" in rehearsal.get("money_units", ""), f"unit not stated for {converted}"
-    # Nothing was sent, so no note may describe the change as made.
+    shown = [expected["data"], rehearsal.get("previous")]
+    assert rehearsal.get("money_units") or not shows_an_amount(shown), f"an amount without its unit: {shown}"
     notes = json.dumps({
         key: value for key, value in rehearsal.items() if key not in {"would_send", "requests", "previous", "message"}
     })

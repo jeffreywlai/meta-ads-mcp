@@ -19,7 +19,12 @@ from meta_ads_mcp.errors import (
 )
 from meta_ads_mcp.graph_api import get_graph_api_client, normalize_account_id
 from meta_ads_mcp.graph_payload import OMIT, merge_graph_payload
-from meta_ads_mcp.money import resolve_account_currency, to_minor_units, validate_positive_amount
+from meta_ads_mcp.money import (
+    CREATIVE_TEST_BUDGET_UNITS,
+    resolve_account_currency,
+    to_minor_units,
+    validate_positive_amount,
+)
 from meta_ads_mcp.normalize import (
     blank_to_none,
     collection_fault,
@@ -2212,6 +2217,8 @@ async def update_ad_study(
             for key in unreadable_changes
         }
     attach(previous=prior)
+    if "daily_budget" in str(payload.get("creative_test_config")):
+        attach(money_units=CREATIVE_TEST_BUDGET_UNITS)
     await client.update_object(study_id, data=payload)
     current = {
         key: _iso(value) if key in {"start_time", "end_time"} and isinstance(value, int) else value

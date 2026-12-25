@@ -348,6 +348,15 @@ _PRICE_UNITS = (
     "price, sale_price and live_special_price in would_send are the amount x 100, as Meta takes them: "
     "12.50 is sent as 1250"
 )
+_FILTER_PRICE_UNITS = (
+    "price_amount and sale_price_amount in a filter are a product's price x 100, in every currency: "
+    "1250 is 12.50"
+)
+
+
+def _compares_a_price(*filters: Any) -> bool:
+    """Whether a product set filter, as an object or in Meta's JSON text, compares a product's price."""
+    return re.search(r"\b(sale_)?price_amount\b", json.dumps(filters)) is not None
 
 
 def _reject_bool_price(value: Any) -> Any:
@@ -3279,6 +3288,8 @@ async def create_product_set(
         typed["retailer_id"] = _require(retailer_id, "retailer_id")
     _refuse_url_logins_in(name=name, filter=parsed_filter, params=params, retailer_id=retailer_id)
     payload = merge_graph_payload(typed, params)
+    if _compares_a_price(parsed_filter):
+        attach(money_units=_FILTER_PRICE_UNITS)
     result = await _client().create_edge_object(catalog_id, "product_sets", data=payload)
     return creation_response(action="create_product_set", target={"catalog_id": catalog_id}, result=result)
 
@@ -3311,6 +3322,8 @@ async def update_product_set(
     previous_values = {key: previous.get(key) for key in payload}
     previous_values["product_count"] = previous.get("product_count")
     attach(previous=previous_values)
+    if _compares_a_price(previous_values.get("filter"), parsed_filter):
+        attach(money_units=_FILTER_PRICE_UNITS)
     await client.update_object(product_set_id, data=payload)
     return mutation_response(
         action="update_product_set",
@@ -3329,6 +3342,8 @@ async def delete_product_set(product_set_id: str, dry_run: bool = False) -> dict
     client = _client()
     previous = await client.get_object(product_set_id, fields=PRODUCT_SET_FIELDS)
     attach(previous=previous)
+    if _compares_a_price(previous.get("filter")):
+        attach(money_units=_FILTER_PRICE_UNITS)
     result = await client.delete_object(product_set_id)
     response = mutation_response(
         action="delete_product_set",

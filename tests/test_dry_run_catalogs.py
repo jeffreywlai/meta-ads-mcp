@@ -94,6 +94,7 @@ PRODUCT = {
     "custom_number_0": 4,
 }
 PRODUCT_SET = {"id": "123", "name": "Mugs", "filter": {"brand": {"eq": "Acme"}}, "product_count": 12, "retailer_id": "SET-1"}
+PRICE_FILTER = {"and": [{"sale_price_amount": {"lt": 5000}}, {"currency": {"eq": "USD"}}]}  # under 50.00
 FEED = {
     "id": "123",
     "name": "Main",
@@ -232,6 +233,7 @@ CASES = [
         CREATE_ANSWERS,
         None,
     ),
+    (catalogs.create_product_set, {"catalog_id": "123", "name": "Under 50", "filter": PRICE_FILTER}, CREATE_ANSWERS, None),
     # update_product_set: a read, then one POST.
     (catalogs.update_product_set, {"product_set_id": "123", "name": "Big mugs"}, PRODUCT_SET_ANSWERS, None),
     (
@@ -240,8 +242,18 @@ CASES = [
         PRODUCT_SET_ANSWERS,
         None,
     ),
+    # A price compared only in the stored filter, which Meta returns here as JSON text, and one only in the new filter.
+    (
+        catalogs.update_product_set, {"product_set_id": "123", "filter": {"brand": {"eq": "Other"}}},
+        {**PRODUCT_SET_ANSWERS, "GET 123": {"id": "123", "filter": json.dumps(PRICE_FILTER), "product_count": 8}}, None,
+    ),
+    (catalogs.update_product_set, {"product_set_id": "123", "filter": PRICE_FILTER}, PRODUCT_SET_ANSWERS, None),
     # delete_product_set: the read it already makes, then one DELETE.
     (catalogs.delete_product_set, {"product_set_id": "123"}, PRODUCT_SET_ANSWERS, None),
+    (
+        catalogs.delete_product_set, {"product_set_id": "123"},
+        {**PRODUCT_SET_ANSWERS, "GET 123": {"id": "123", "name": "Offers", "filter": PRICE_FILTER}}, None,
+    ),
     # create_product_feed: one POST.
     (catalog_feeds.create_product_feed, {"catalog_id": "123", "name": "Main"}, CREATE_ANSWERS, None),
     (
@@ -367,7 +379,15 @@ def _attached(rehearsal: dict) -> dict:
 )
 def test_create_rehearsal_attaches_only_the_unit_of_a_price(monkeypatch, tool, arguments, answers, show) -> None:
     check = assert_rehearsal_is_truthful(monkeypatch, tool, arguments, answers, show=show)
-    assert _attached(check.rehearsal) == ({"money_units": catalogs._PRICE_UNITS} if "price" in arguments else {})
+    assert _attached(check.rehearsal) == _units_of_a_price(arguments)
+
+
+def _units_of_a_price(shown: dict) -> dict:
+    """The note for a price in a product's fields or in a product set filter; nothing where no price is shown."""
+    text = json.dumps(shown)
+    if "price_amount" in text:
+        return {"money_units": catalogs._FILTER_PRICE_UNITS}
+    return {"money_units": catalogs._PRICE_UNITS} if "price" in text else {}
 
 
 UPDATE_CASES = [case for case in CASES if case[0].__name__.startswith("update_")]
@@ -382,8 +402,7 @@ def test_update_rehearsal_attaches_previous_in_the_form_the_real_response_uses(
     expected = {"previous": check.real_result["previous"]}
     if "previous_unavailable" in check.real_result:
         expected["previous_unavailable"] = check.real_result["previous_unavailable"]
-    if {"price", "sale_price", "live_special_price"} & {*arguments, *(arguments.get("params") or {})}:
-        expected["money_units"] = catalogs._PRICE_UNITS
+    expected.update(_units_of_a_price({**expected, **arguments}))
     assert _attached(check.rehearsal) == expected
 
 

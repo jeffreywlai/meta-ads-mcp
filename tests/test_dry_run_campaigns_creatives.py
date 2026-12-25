@@ -198,6 +198,11 @@ CASES = [
     (creatives.setup_ab_test, {"owner_id": "123", "name": "Test"}, STUDY_ANSWERS, None, 1),
     (
         creatives.setup_ab_test,
+        {"owner_id": "123", "name": "Test", "params": {"creative_test_config": {"daily_budget": 15000}}},
+        STUDY_ANSWERS, None, 1,
+    ),
+    (
+        creatives.setup_ab_test,
         {
             "owner_id": "123",
             "name": "Test",

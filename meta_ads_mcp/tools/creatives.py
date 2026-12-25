@@ -23,7 +23,12 @@ from meta_ads_mcp.errors import MetaAdsError, MetaApiError, RateLimitError, Unsu
 from meta_ads_mcp.graph_api import get_graph_api_client, normalize_account_id
 from meta_ads_mcp.graph_payload import OMIT, merge_graph_payload
 from meta_ads_mcp.local_files import LocalUpload, open_upload_file, read_upload_file
-from meta_ads_mcp.money import resolve_account_currency, to_minor_units, validate_positive_amount
+from meta_ads_mcp.money import (
+    CREATIVE_TEST_BUDGET_UNITS,
+    resolve_account_currency,
+    to_minor_units,
+    validate_positive_amount,
+)
 from meta_ads_mcp.normalize import (
     blank_to_none,
     names_other_object,
@@ -1391,11 +1396,10 @@ async def setup_ab_test(
         "hypothesis": hypothesis or OMIT,
     }
     client = get_graph_api_client()
-    created = await client.create_edge_object(
-        owner_id,
-        "ad_studies",
-        data=merge_graph_payload(payload, params),
-    )
+    data = merge_graph_payload(payload, params)
+    if "daily_budget" in str(data.get("creative_test_config")):
+        attach(money_units=CREATIVE_TEST_BUDGET_UNITS)
+    created = await client.create_edge_object(owner_id, "ad_studies", data=data)
     response = {
         "ok": True,
         "action": "setup_ab_test",
