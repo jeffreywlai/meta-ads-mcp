@@ -242,12 +242,13 @@ CASES = [
         PRODUCT_SET_ANSWERS,
         None,
     ),
-    # A price compared only in the stored filter, which Meta returns here as JSON text, and one only in the new filter.
+    # A price only in the stored filter (a hotel's, in Meta's JSON text), and one only in the new filter (a flight's).
     (
         catalogs.update_product_set, {"product_set_id": "123", "filter": {"brand": {"eq": "Other"}}},
-        {**PRODUCT_SET_ANSWERS, "GET 123": {"id": "123", "filter": json.dumps(PRICE_FILTER), "product_count": 8}}, None,
+        {**PRODUCT_SET_ANSWERS, "GET 123": {"id": "123", "filter": '{"base_price_amount":{"lt":4999}}', "product_count": 8}},
+        None,
     ),
-    (catalogs.update_product_set, {"product_set_id": "123", "filter": PRICE_FILTER}, PRODUCT_SET_ANSWERS, None),
+    (catalogs.update_product_set, {"product_set_id": "123", "filter": {"price": {"lt": 30000}}}, PRODUCT_SET_ANSWERS, None),
     # delete_product_set: the read it already makes, then one DELETE.
     (catalogs.delete_product_set, {"product_set_id": "123"}, PRODUCT_SET_ANSWERS, None),
     (
@@ -385,9 +386,9 @@ def test_create_rehearsal_attaches_only_the_unit_of_a_price(monkeypatch, tool, a
 def _units_of_a_price(shown: dict) -> dict:
     """The note for a price in a product's fields or in a product set filter; nothing where no price is shown."""
     text = json.dumps(shown)
-    if "price_amount" in text:
-        return {"money_units": catalogs._FILTER_PRICE_UNITS}
-    return {"money_units": catalogs._PRICE_UNITS} if "price" in text else {}
+    if "price" not in text:
+        return {}
+    return {"money_units": catalogs._FILTER_PRICE_UNITS if '"filter"' in text else catalogs._PRICE_UNITS}
 
 
 UPDATE_CASES = [case for case in CASES if case[0].__name__.startswith("update_")]

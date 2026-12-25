@@ -303,9 +303,8 @@ class RehearsalCheck:
     expected_would_send: dict[str, Any] = field(default_factory=dict)
 
 
-# Fields that hold an amount of money, in a request or in what a tool read. base_price_amount (hotels)
-# is left out: Meta does not state its unit.
-_AMOUNT_FIELD = re.compile(r"(^|_)(budget|bid_amount|spend_cap|price)s?$|^(sale_)?price_amount$")
+# Fields that hold an amount of money, in a request or in what a tool read.
+_AMOUNT_FIELD = re.compile(r"(^|_)(budget|bid_amount|spend_cap|price|price_amount)s?$")
 
 
 def shows_an_amount(value: Any, field: str = "") -> bool:

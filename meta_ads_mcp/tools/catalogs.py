@@ -348,15 +348,17 @@ _PRICE_UNITS = (
     "price, sale_price and live_special_price in would_send are the amount x 100, as Meta takes them: "
     "12.50 is sent as 1250"
 )
+# Meta's guides say so for each kind of item: price_amount and sale_price_amount of products (in every
+# currency), base_price_amount and sale_price_amount of hotels, price of flights and destinations.
 _FILTER_PRICE_UNITS = (
-    "price_amount and sale_price_amount in a filter are a product's price x 100, in every currency: "
+    "a price given as a number in a filter is the amount x 100, for products in every currency: "
     "1250 is 12.50"
 )
 
 
 def _compares_a_price(*filters: Any) -> bool:
-    """Whether a product set filter, as an object or in Meta's JSON text, compares a product's price."""
-    return re.search(r"\b(sale_)?price_amount\b", json.dumps(filters)) is not None
+    """Whether a product set filter, as an object or in Meta's JSON text, has a condition on a price."""
+    return re.search(r'price(_amount)?\\?"\s*:', json.dumps(filters)) is not None
 
 
 def _reject_bool_price(value: Any) -> Any:
