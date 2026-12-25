@@ -303,7 +303,7 @@ class RehearsalCheck:
     expected_would_send: dict[str, Any] = field(default_factory=dict)
 
 
-# Fields that hold an amount of money, in a request or in what a tool read.
+# Fields whose amounts Meta takes in its own units, usually hundredths.
 _AMOUNT_FIELD = re.compile(r"(^|_)(budget|bid_amount|spend_cap|price|price_amount)s?$")
 
 
@@ -330,9 +330,9 @@ def assert_rehearsal_is_truthful(
 
     Test 2 (nothing leaves): the rehearsal sent no request other than GET to the HTTP layer.
     Test 3 (the rehearsal is truthful): would_send equals the first change request the real
-    run passed to GraphAPIClient.request, after show when given. Every amount shown must come
-    with its unit (without it, 1250 beside 50.0 reads as a raise), and no note may say that
-    the change was made.
+    run passed to GraphAPIClient.request, after show when given. A budget, bid, spend cap or
+    price shown must come with a note on its unit (without it, 1250 beside 50.0 reads as a
+    raise), and no note may say that the change was made.
     """
     assert "dry_run" not in arguments, "pass the arguments without dry_run; the check adds it"
     real = CannedGraph(monkeypatch, answers)

@@ -148,12 +148,14 @@ say when it applies.
   retired and a rehearsal cannot find that out.
 - Tools attach, next to `previous`, the fields their real response uses to
   qualify it (for example `previous_unavailable`).
-- **Units.** Every amount a rehearsal shows comes with its unit, in
-  `money_units`. `previous` is converted to major units, as in the real
-  response, while `would_send` is the request itself, in the units Meta takes.
-  Without the note, a budget cut from 50.0 to 12.50 shows `1250` beside `50.0`
-  and reads as a raise. The check every rehearsal test goes through looks for
-  fields that hold money and fails when the note is missing.
+- **Units.** An amount shown the way Meta takes it, and not the way a person
+  would write it, comes with a note in `money_units`. `previous` is converted to
+  major units, as in the real response, while `would_send` is the request
+  itself, usually in hundredths. Without the note, a budget cut from 50.0 to
+  12.50 shows `1250` beside `50.0` and reads as a raise. The check every
+  rehearsal test goes through looks for budgets, bids, spend caps and prices and
+  fails when the note is missing. Thresholds in an audience rule are left alone:
+  Meta reads `1000` there as 1,000, and so does a person.
 - **Notes shared with the real answer** are worded so that they are true of
   both. They say what the update does, never that it was sent or what it did.
 - The five deletes that read only under a rehearsal refuse an answer that names

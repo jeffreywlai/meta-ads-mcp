@@ -434,11 +434,13 @@ had it before are listed further down):
 - `previous`: what the tool read before it would have written, where it reads
   anything. The status tools show the current status, the update tools show the
   stored values, and the delete tools show the object that would be deleted.
-- `money_units`: the unit of the amounts shown, whenever there are any.
-  `previous` shows budgets and bids in the account's currency, such as `50.0`.
-  `would_send` holds amounts as Meta takes them, usually in hundredths, so a
-  budget of 12.50 is sent as `1250`. An amount you put inside `params` or a
-  product set filter is sent as you gave it, so give it in that form.
+- `money_units`: a note on units, where an amount is shown the way Meta takes it
+  and not the way you would write it. `would_send` holds budgets, bids and
+  prices in Meta's form, usually hundredths, so a budget of 12.50 is sent as
+  `1250`. `previous` shows budgets and bids in the account's currency, such as
+  `50.0`. An amount you put inside `params` or a product set filter is sent as
+  you gave it, so give it in Meta's form. A threshold in an audience rule needs
+  no note: `1000` there means 1,000.
 - `later_requests`: a sentence saying what follows, on the tools that send more
   than one change (`update_creative` when it adds labels and is given other
   fields too, and the customer-list uploads, which send one request per batch).
