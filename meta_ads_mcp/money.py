@@ -182,8 +182,13 @@ def from_minor_units(
     return float(numeric / (Decimal(10) ** decimal_places))
 
 
-def dry_run_money_units(currency: str) -> str:
-    """For a rehearsal: amounts in previous are converted for reading, those in would_send are as Meta takes them."""
+def dry_run_money_units(currency: str | None) -> str:
+    """For a rehearsal: amounts in previous are converted for reading, those in would_send are as Meta takes them.
+
+    currency is None when previous holds no amount, so that the tool did not ask for the currency.
+    """
+    if currency is None:
+        return "amounts in would_send are in the minor units Meta takes: in USD, 12.50 is sent as 1250"
     if currency_decimal_places(currency) == 0:
         return f"amounts in previous and would_send are both in whole {currency}"
     return (

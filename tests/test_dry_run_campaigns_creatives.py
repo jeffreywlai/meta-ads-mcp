@@ -413,6 +413,7 @@ def test_update_campaign_rehearsal_exact_response(monkeypatch) -> None:
     }
 
 
+@pytest.mark.parametrize("stored", [CAMPAIGN, NO_MONEY], ids=["campaign budget", "no campaign budget"])
 @pytest.mark.parametrize(
     "params",
     [
@@ -420,12 +421,12 @@ def test_update_campaign_rehearsal_exact_response(monkeypatch) -> None:
         {"bid_strategy": "COST_CAP", "adset_bid_amounts": {"2": 1500, "3": 2000}},
     ],
 )
-def test_update_campaign_rehearsal_states_units_for_amounts_given_in_params(monkeypatch, params) -> None:
+def test_update_campaign_rehearsal_states_units_for_amounts_given_in_params(monkeypatch, params, stored) -> None:
     """Moving a 50.0 budget to two ad sets as 1500 and 2000 is a cut, to 15.00 and 20.00."""
     check = assert_rehearsal_is_truthful(
-        monkeypatch, campaigns.update_campaign, {"campaign_id": "123", "params": params}, campaign_answers()
+        monkeypatch, campaigns.update_campaign, {"campaign_id": "123", "params": params}, campaign_answers(stored)
     )
-    assert check.rehearsal["previous"]["daily_budget"] == 50.0
+    assert check.rehearsal["previous"]["daily_budget"] == (50.0 if stored is CAMPAIGN else None)
     assert check.rehearsal["would_send"]["data"] == params
     assert "12.50 is sent as 1250" in check.rehearsal["money_units"]
 

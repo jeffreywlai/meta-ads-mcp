@@ -938,7 +938,8 @@ async def update_campaign(
         attach(previous_unavailable=unavailable)
     if incomplete:
         attach(previous_incomplete=incomplete)
-    if currency is not None:
+    # Budgets and bids for the ad sets come in params, already in the units Meta takes.
+    if currency is not None or {"adset_budgets", "adset_bid_amounts"} & set(payload):
         attach(money_units=dry_run_money_units(currency))
     await client.update_object(campaign_id, data=payload)
     sent_schedule = {key: payload[key] for key in _CAMPAIGN_SCHEDULE_FIELDS if key in payload}
