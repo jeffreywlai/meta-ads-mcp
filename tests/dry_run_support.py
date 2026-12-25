@@ -344,6 +344,11 @@ def assert_rehearsal_is_truthful(
         if isinstance(value, (int, float)) and name in expected["data"] and expected["data"][name] != value
     ]
     assert not converted or "would_send" in rehearsal.get("money_units", ""), f"unit not stated for {converted}"
+    # Nothing was sent, so no note may describe the change as made.
+    notes = json.dumps({
+        key: value for key, value in rehearsal.items() if key not in {"would_send", "requests", "previous", "message"}
+    })
+    assert not re.search(r"\b(was|were) (still )?(sent|changed|updated)\b|\b(replaced|added|removed)\b", notes), notes
     assert rehearsal["message"].startswith("Nothing was changed at Meta.")
     assert_no_secrets(rehearsal)
     return RehearsalCheck(

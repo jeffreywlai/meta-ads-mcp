@@ -150,9 +150,13 @@ say when it applies.
   qualify it (for example `previous_unavailable`).
 - **Units.** `previous` is converted to major units, as in the real response.
   `would_send` is the request itself, so an amount in it is in the units Meta
-  takes. A rehearsal that sends an amount attaches `money_units`, a sentence
-  saying which side is in which. Without it, a budget cut from 50.0 to 12.50
-  shows `1250` beside `50.0` and reads as a raise.
+  takes. A rehearsal that shows or sends an amount attaches `money_units`, a
+  sentence saying which side is in which. Without it, a budget cut from 50.0 to
+  12.50 shows `1250` beside `50.0` and reads as a raise.
+- **Notes shared with the real answer** are worded so that they are true of
+  both. They say what the update does, never that it was sent or what it did.
+- The five deletes that read only under a rehearsal refuse an answer that names
+  a different object, because a person approves the delete on what it shows.
 - No other new reads are added.
 
 ### Secrets and customer data

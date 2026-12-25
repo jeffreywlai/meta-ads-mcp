@@ -611,6 +611,19 @@ def test_the_exact_call_from_the_review_is_refused_through_the_proxy(monkeypatch
     assert graph.http == []
 
 
+@pytest.mark.parametrize("name", ["delete_ad", "delete_adset", "delete_campaign", "delete_creative", "delete_audience"])
+def test_a_delete_rehearsal_refuses_an_answer_about_another_object(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """A person approves the delete on the name shown, so it must be the name of the object asked about."""
+    from dry_run_support import CannedGraph, run_tool
+    from meta_ads_mcp.errors import MetaApiError
+
+    tool, arguments, _answers = _cases()[name]
+    graph = CannedGraph(monkeypatch, {"GET 123": {"id": "999", "name": "Another"}})
+    with pytest.raises(MetaApiError, match="about a different object"):
+        run_tool(tool, {**arguments, "dry_run": True})
+    graph.assert_nothing_left()
+
+
 # ---- An authentication field a caller put in params is not shown back. ----
 
 

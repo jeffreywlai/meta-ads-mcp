@@ -30,6 +30,7 @@ from meta_ads_mcp.normalize import (
     new_object_id,
     normalize_collection,
     read_collection_page,
+    refuse_read_about_other_object,
     same_object_id,
 )
 from meta_ads_mcp.rehearsal import attach, rehearsable, rehearsing
@@ -1593,7 +1594,7 @@ async def _update_creative_labels(
         )
         labels_note = (
             f"{partial}, so previous.adlabels is partial"
-            + ("; the add only added labels, and the full resulting set is unknown." if operation == "add" else ".")
+            + ("; the add only adds labels, so the full resulting set is not known." if operation == "add" else ".")
         )
     # A rehearsal stops at the first change request below; it shows what was read, in the real response's form.
     attach(previous=previous_response, adlabels_read_complete=read_complete)
@@ -1647,9 +1648,9 @@ def _changed_fields(payload: dict[str, Any]) -> str:
 @keeps_call_secrets(SecretArguments(raw_specs=("object_story_spec", "asset_feed_spec", "params"), keep=(("current",),)))
 @rehearsable(
     later_requests=(
-        "Only when adlabels_operation is add and other fields change too: after this update, a second request, "
-        "POST <creative_id>/adlabels with the labels to add, follows. In every other case this is the only change "
-        "request."
+        "Only when adlabels_operation is add and other fields are given too, even with the values they already "
+        "have: after this update, a second request, POST <creative_id>/adlabels with the labels to add, follows. "
+        "In every other case this is the only change request."
     )
 )
 async def update_creative(
@@ -1738,7 +1739,9 @@ async def delete_creative(creative_id: str, dry_run: bool = False) -> dict[str, 
     """Use this only when the user explicitly wants to delete a creative instead of leaving it unused. dry_run reads the object and deletes nothing."""
     client = get_graph_api_client()
     if rehearsing():
-        attach(previous=await client.get_object(creative_id, fields=_CREATIVE_DELETE_PREVIEW_FIELDS))
+        found = await client.get_object(creative_id, fields=_CREATIVE_DELETE_PREVIEW_FIELDS)
+        refuse_read_about_other_object(creative_id, found, read="creative", needed_for="the dry run")
+        attach(previous=found)
     result = await client.delete_object(creative_id)
     return {
         "ok": True,

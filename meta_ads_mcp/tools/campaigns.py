@@ -28,6 +28,7 @@ from meta_ads_mcp.normalize import (
     names_other_object,
     new_object_id,
     read_collection_page,
+    refuse_read_about_other_object,
     same_object_id,
 )
 from meta_ads_mcp.rehearsal import attach, rehearsable, rehearsing
@@ -129,7 +130,7 @@ def _nonblank_text(value: str, field_name: str) -> str:
 
 ADLABELS_PREVIOUS_INCOMPLETE = (
     "Meta returned more labels than one page; previous lists the first page only. "
-    "The update replaced the whole label set."
+    "The update replaces the whole label set."
 )
 ADLABELS_PREVIOUS_UNREADABLE = "Meta returned labels in a shape this server could not read; previous shows none."
 
@@ -137,7 +138,7 @@ ADLABELS_PREVIOUS_UNREADABLE = "Meta returned labels in a shape this server coul
 def _adlabels_rows_unreadable(count: int) -> str:
     return (
         f"{count} of the labels Meta returned {'is' if count == 1 else 'are'} not a label with an id or a name; "
-        "previous lists the others only. The update replaced the whole label set."
+        "previous lists the others only. The update replaces the whole label set."
     )
 
 
@@ -441,21 +442,6 @@ async def _read_campaign_schedule(client: Any, campaign_id: Any) -> dict[str, An
     if names_other_object(campaign_id, stored):
         return None
     return stored if isinstance(stored, dict) else None
-
-
-def refuse_read_about_other_object(requested_id: Any, answer: Any, *, read: str, needed_for: str) -> None:
-    """Stop before a write that depends on a read whose answer names a different object.
-
-    Only an explicit, readable, different id stops the write (names_other_object): the same id
-    as text or a number, act_123 for 123, or an answer with no id passes unchanged.
-    """
-    if names_other_object(requested_id, answer):
-        raise MetaApiError(
-            message=(
-                f"Meta's answer to the read of {read} {requested_id} was about a different object "
-                f"({answer.get('id')}), so it was not used for {needed_for} and nothing was changed."
-            )
-        )
 
 
 def _campaign_schedule_report(sent: dict[str, Any], stored: dict[str, Any] | None) -> tuple[dict[str, Any], list[str]]:
@@ -952,7 +938,7 @@ async def update_campaign(
         attach(previous_unavailable=unavailable)
     if incomplete:
         attach(previous_incomplete=incomplete)
-    if any(value is not None for value in (daily_budget, lifetime_budget, spend_cap)):
+    if currency is not None:
         attach(money_units=dry_run_money_units(currency))
     await client.update_object(campaign_id, data=payload)
     sent_schedule = {key: payload[key] for key in _CAMPAIGN_SCHEDULE_FIELDS if key in payload}
@@ -990,7 +976,9 @@ async def delete_campaign(campaign_id: str, dry_run: bool = False) -> dict[str, 
     """Use this only when the user explicitly wants to delete a campaign rather than pause it. dry_run reads the object and deletes nothing."""
     client = get_graph_api_client()
     if rehearsing():
-        attach(previous=await client.get_object(campaign_id, fields=_DELETE_PREVIEW_FIELDS))
+        found = await client.get_object(campaign_id, fields=_DELETE_PREVIEW_FIELDS)
+        refuse_read_about_other_object(campaign_id, found, read="campaign", needed_for="the dry run")
+        attach(previous=found)
     result = await client.delete_object(campaign_id)
     return {
         "ok": True,

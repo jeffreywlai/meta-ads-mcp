@@ -136,8 +136,8 @@ PRODUCT_SDK_READABLE_UPDATE_FIELDS = frozenset({
 })
 _UNREADABLE_PREVIOUS = "Meta does not document this field as readable, so its prior value could not be read."
 _REFUSED_PREVIOUS = (
-    "Meta refused to read {field} before the update, so its prior value could not be read; the update "
-    "was still sent."
+    "Meta refused to read {field} before the update, so its prior value could not be read; this does "
+    "not stop the update."
 )
 FILTER_SAMPLE_FIELDS = ["id", "retailer_id", "name", "price", "availability"]
 PRODUCT_AVAILABILITY = (
@@ -341,8 +341,13 @@ def _catalog_price(value: Any, field_name: str) -> int:
     return int(scaled)
 
 
-# Attached to a rehearsal that sends a price: would_send holds it as _catalog_price encodes it.
-_PRICE_UNITS = "price and sale_price in would_send are multiplied by 100, as Meta takes them: 12.50 is sent as 1250"
+# Attached to a rehearsal that sends a price. _catalog_price has encoded price and sale_price;
+# live_special_price is given in params, in the same form.
+_PRICE_FIELDS = ("price", "sale_price", "live_special_price")
+_PRICE_UNITS = (
+    "price, sale_price and live_special_price in would_send are the amount x 100, as Meta takes them: "
+    "12.50 is sent as 1250"
+)
 
 
 def _reject_bool_price(value: Any) -> Any:
@@ -1769,7 +1774,7 @@ async def update_catalog_product(
     unavailable.update({key: _REFUSED_PREVIOUS.format(field=key) for key in refused})
     # Under dry_run, the values read and the fields whose prior value could not be read.
     attach(previous=previous_values, **({"previous_unavailable": unavailable} if unavailable else {}))
-    if "price" in payload or "sale_price" in payload:
+    if any(field in payload for field in _PRICE_FIELDS):
         attach(money_units=_PRICE_UNITS)
     await client.update_object(product_id, data=payload)
     response = mutation_response(

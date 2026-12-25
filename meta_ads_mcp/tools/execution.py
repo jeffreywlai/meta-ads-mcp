@@ -12,14 +12,14 @@ from meta_ads_mcp.money import (
     to_minor_units,
     validate_positive_amount,
 )
+from meta_ads_mcp.normalize import refuse_read_about_other_object
 from meta_ads_mcp.rehearsal import attach, rehearsable, rehearsing
 from meta_ads_mcp.schemas import mutation_response
 from meta_ads_mcp.tool_types import BidConstraints, CurrencyAmount
-from meta_ads_mcp.tools.campaigns import refuse_read_about_other_object
 
 
 SETTABLE_STATUSES = ("ACTIVE", "PAUSED", "ARCHIVED")
-_READ_NAMES = {"campaign": "campaign", "adset": "ad set"}
+_READ_NAMES = {"campaign": "campaign", "adset": "ad set", "ad": "ad"}
 # Read under a rehearsal only, to show what a delete would remove: a short subset of the
 # fields get_ad and get_adset request by default.
 _DELETE_PREVIEW_FIELDS = {
@@ -85,7 +85,9 @@ async def _delete_object(object_id: str, object_type: str) -> dict[str, object]:
     """Delete one object through an explicitly destructive tool."""
     client = get_graph_api_client()
     if rehearsing():
-        attach(previous=await client.get_object(object_id, fields=_DELETE_PREVIEW_FIELDS[object_type]))
+        found = await client.get_object(object_id, fields=_DELETE_PREVIEW_FIELDS[object_type])
+        refuse_read_about_other_object(object_id, found, read=_READ_NAMES[object_type], needed_for="the dry run")
+        attach(previous=found)
     result = await client.delete_object(object_id)
     return {
         "ok": True,
@@ -254,7 +256,7 @@ async def _update_bid_strategy(
         "bid_constraints": previous.get("bid_constraints"),
     }
     attach(previous=previous_response)
-    if bid_amount is not None:
+    if currency is not None:
         attach(money_units=dry_run_money_units(currency))
     await client.update_object(object_id, data=payload)
     return mutation_response(

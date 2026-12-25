@@ -202,6 +202,7 @@ CASES = [
     ),
     # update_catalog_product: a read of the detail fields (plus fields a change touches), then one POST.
     (catalogs.update_catalog_product, {"product_id": "123", "price": 12.5}, PRODUCT_ANSWERS, None),
+    (catalogs.update_catalog_product, {"product_id": "123", "params": {"live_special_price": 599}}, PRODUCT_ANSWERS, None),
     (
         catalogs.update_catalog_product,
         {"product_id": "123", "name": "Big mug", "params": {"custom_number_0": 5}},
@@ -381,7 +382,7 @@ def test_update_rehearsal_attaches_previous_in_the_form_the_real_response_uses(
     expected = {"previous": check.real_result["previous"]}
     if "previous_unavailable" in check.real_result:
         expected["previous_unavailable"] = check.real_result["previous_unavailable"]
-    if {"price", "sale_price"} & set(arguments):
+    if {"price", "sale_price", "live_special_price"} & {*arguments, *(arguments.get("params") or {})}:
         expected["money_units"] = catalogs._PRICE_UNITS
     assert _attached(check.rehearsal) == expected
 

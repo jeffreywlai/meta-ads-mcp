@@ -186,8 +186,9 @@ def test_delete_rehearsal_reads_the_object_and_the_real_delete_reads_nothing(
 def test_update_rehearsal_attaches_previous_in_the_form_the_real_response_uses(monkeypatch, tool, arguments, answers) -> None:
     check = assert_rehearsal_is_truthful(monkeypatch, tool, arguments, answers)
     assert check.rehearsal["previous"] == check.real_result["previous"]
-    sends_an_amount = bool({"daily_budget", "lifetime_budget", "bid_amount"} & set(arguments))
-    assert ("money_units" in check.rehearsal) == sends_an_amount
+    amounts = {"daily_budget", "lifetime_budget", "bid_amount"}
+    shows_an_amount = any(check.rehearsal["previous"].get(key) is not None for key in amounts)
+    assert ("money_units" in check.rehearsal) == (shows_an_amount or bool(amounts & set(arguments)))
 
 
 @pytest.mark.parametrize(
@@ -195,10 +196,10 @@ def test_update_rehearsal_attaches_previous_in_the_form_the_real_response_uses(m
     [
         (
             "USD", 12.5, 1250, 50.0,
-            "previous is in major units of the ad account currency (USD); would_send is in the minor units "
-            "Meta takes, so 12.50 is sent as 1250",
+            "amounts in previous are in USD; amounts in would_send are in the minor units Meta takes, "
+            "so 12.50 is sent as 1250",
         ),
-        ("JPY", 7500, 7500, 5000.0, "previous and would_send are both in JPY, which Meta takes in whole units"),
+        ("JPY", 7500, 7500, 5000.0, "amounts in previous and would_send are both in whole JPY"),
     ],
 )
 def test_a_budget_rehearsal_says_which_unit_each_side_is_in(monkeypatch, currency, amount, sent, previous, units) -> None:

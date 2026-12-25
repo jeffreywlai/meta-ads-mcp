@@ -374,7 +374,8 @@ def test_update_campaign_rehearsal_attaches_previous_in_the_real_response_form(
     assert "stored_schedule" not in check.rehearsal
     expected_keys = {"ok", "action", "dry_run", "sent", "would_send", "previous", "message"}
     expected_keys |= {key for key in QUALIFIERS if key in check.real_result}
-    if {"daily_budget", "lifetime_budget", "spend_cap"} & set(arguments):
+    amounts = {"daily_budget", "lifetime_budget", "spend_cap"}
+    if amounts & set(arguments) or any(check.rehearsal["previous"].get(key) is not None for key in amounts):
         expected_keys.add("money_units")
     assert set(check.rehearsal) == expected_keys
 
@@ -401,10 +402,27 @@ def test_update_campaign_rehearsal_exact_response(monkeypatch) -> None:
             "spend_cap": None,
         },
         "previous_unavailable": {"spend_cap": "Meta returned no value for it; it may not have been set."},
-        "money_units": "previous is in major units of the ad account currency (USD); would_send is in the minor "
-        "units Meta takes, so 12.50 is sent as 1250",
+        "money_units": "amounts in previous are in USD; amounts in would_send are in the minor units Meta takes, "
+        "so 12.50 is sent as 1250",
         "message": _message(campaigns.update_campaign),
     }
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"adset_budgets": [{"adset_id": "2", "daily_budget": 1500}, {"adset_id": "3", "daily_budget": 2000}]},
+        {"bid_strategy": "COST_CAP", "adset_bid_amounts": {"2": 1500, "3": 2000}},
+    ],
+)
+def test_update_campaign_rehearsal_states_units_for_amounts_given_in_params(monkeypatch, params) -> None:
+    """Moving a 50.0 budget to two ad sets as 1500 and 2000 is a cut, to 15.00 and 20.00."""
+    check = assert_rehearsal_is_truthful(
+        monkeypatch, campaigns.update_campaign, {"campaign_id": "123", "params": params}, campaign_answers()
+    )
+    assert check.rehearsal["previous"]["daily_budget"] == 50.0
+    assert check.rehearsal["would_send"]["data"] == params
+    assert "12.50 is sent as 1250" in check.rehearsal["money_units"]
 
 
 def test_update_campaign_rehearsal_shows_an_incomplete_label_read(monkeypatch) -> None:
@@ -437,9 +455,9 @@ def test_update_ad_creative_rehearsal_attaches_the_creative_it_replaces(monkeypa
 
 
 UPDATE_CREATIVE_LATER = (
-    "Only when adlabels_operation is add and other fields change too: after this update, a second request, "
-    "POST <creative_id>/adlabels with the labels to add, follows. In every other case this is the only change "
-    "request."
+    "Only when adlabels_operation is add and other fields are given too, even with the values they already "
+    "have: after this update, a second request, POST <creative_id>/adlabels with the labels to add, follows. "
+    "In every other case this is the only change request."
 )
 UPDATE_CREATIVE_CASES = [case for case in CASES if case[0] is creatives.update_creative]
 
@@ -500,8 +518,8 @@ def test_update_creative_rehearsal_exact_responses(monkeypatch) -> None:
         },
         "adlabels_read_complete": False,
         "adlabels_note": (
-            "Only the first 100 labels could be read, so previous.adlabels is partial; the add only added labels, "
-            "and the full resulting set is unknown."
+            "Only the first 100 labels could be read, so previous.adlabels is partial; the add only adds labels, "
+            "so the full resulting set is not known."
         ),
         "later_requests": UPDATE_CREATIVE_LATER,
         "message": _message(creatives.update_creative),
@@ -719,8 +737,9 @@ OFF_CASES = [
             "adlabels_operation": "add",
             "adlabels_read_complete": False,
             "adlabels_note": (
-                "Only the first 100 labels could be read, so previous.adlabels is partial; the add only added "
-                "labels, and the full resulting set is unknown."
+                # Worded differently from master on purpose: a rehearsal shows the same note.
+                "Only the first 100 labels could be read, so previous.adlabels is partial; the add only adds "
+                "labels, so the full resulting set is not known."
             ),
         },
     ),

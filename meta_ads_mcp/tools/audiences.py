@@ -27,6 +27,7 @@ from meta_ads_mcp.normalize import (
     names_other_object,
     normalize_collection,
     read_collection_page,
+    refuse_read_about_other_object,
 )
 from meta_ads_mcp.rehearsal import attach, rehearsable, rehearsing
 from meta_ads_mcp.schemas import mutation_response
@@ -479,7 +480,9 @@ async def delete_audience(audience_id: str, dry_run: bool = False) -> dict[str, 
     """Use this only when the user explicitly wants to remove a custom audience. dry_run reads the object and deletes nothing."""
     client = get_graph_api_client()
     if rehearsing():
-        attach(previous=await client.get_object(audience_id, fields=_DELETE_PREVIEW_FIELDS))
+        found = await client.get_object(audience_id, fields=_DELETE_PREVIEW_FIELDS)
+        refuse_read_about_other_object(audience_id, found, read="audience", needed_for="the dry run")
+        attach(previous=found)
     result = await client.delete_object(audience_id)
     return {
         "ok": True,

@@ -183,12 +183,12 @@ def from_minor_units(
 
 
 def dry_run_money_units(currency: str) -> str:
-    """For a rehearsal: previous is converted for reading, would_send is the request as Meta takes it."""
+    """For a rehearsal: amounts in previous are converted for reading, those in would_send are as Meta takes them."""
     if currency_decimal_places(currency) == 0:
-        return f"previous and would_send are both in {currency}, which Meta takes in whole units"
+        return f"amounts in previous and would_send are both in whole {currency}"
     return (
-        f"previous is in major units of the ad account currency ({currency}); would_send is in the minor "
-        "units Meta takes, so 12.50 is sent as 1250"
+        f"amounts in previous are in {currency}; amounts in would_send are in the minor units Meta takes, "
+        "so 12.50 is sent as 1250"
     )
 
 

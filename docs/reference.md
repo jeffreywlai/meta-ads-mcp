@@ -434,13 +434,14 @@ had it before are listed further down):
 - `previous`: what the tool read before it would have written, where it reads
   anything. The status tools show the current status, the update tools show the
   stored values, and the delete tools show the object that would be deleted.
-- `money_units`: which unit each side is in, on a call that sends an amount.
-  `would_send` holds the amount as Meta takes it, usually in hundredths, so a
-  budget of 12.50 is sent as `1250`. `previous` shows budgets and bids in the
-  account's currency, such as `50.0`.
+- `money_units`: the unit on each side, on a call that involves an amount.
+  `previous` shows budgets and bids in the account's currency, such as `50.0`.
+  `would_send` holds amounts as Meta takes them, usually in hundredths, so a
+  budget of 12.50 is sent as `1250`. An amount you put inside `params` is sent
+  as you gave it, so give it in that form.
 - `later_requests`: a sentence saying what follows, on the tools that send more
-  than one change (`update_creative` when it adds labels and changes other
-  fields, and the customer-list uploads, which send one request per batch).
+  than one change (`update_creative` when it adds labels and is given other
+  fields too, and the customer-list uploads, which send one request per batch).
 
 Things to know:
 
