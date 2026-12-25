@@ -23,15 +23,22 @@ from meta_ads_mcp.errors import MetaAdsError, MetaApiError, RateLimitError, Unsu
 from meta_ads_mcp.graph_api import get_graph_api_client, normalize_account_id
 from meta_ads_mcp.graph_payload import OMIT, merge_graph_payload
 from meta_ads_mcp.local_files import LocalUpload, open_upload_file, read_upload_file
-from meta_ads_mcp.money import resolve_account_currency, to_minor_units, validate_positive_amount
+from meta_ads_mcp.money import (
+    CREATIVE_TEST_BUDGET_UNITS,
+    resolve_account_currency,
+    to_minor_units,
+    validate_positive_amount,
+)
 from meta_ads_mcp.normalize import (
     blank_to_none,
     names_other_object,
     new_object_id,
     normalize_collection,
     read_collection_page,
+    refuse_read_about_other_object,
     same_object_id,
 )
+from meta_ads_mcp.rehearsal import attach, rehearsable, rehearsing
 from meta_ads_mcp.schemas import creation_response, mutation_response
 from meta_ads_mcp.secret_scrub import ANYWHERE, SecretScrubber, distinct_key
 from meta_ads_mcp.tool_types import (
@@ -481,6 +488,7 @@ async def get_creative(
 
 @mcp_server.tool()
 @keeps_call_secrets(SecretArguments(raw_specs=("object_story_spec", "asset_feed_spec", "degrees_of_freedom_spec", "params")))
+@rehearsable
 async def create_ad_creative(
     account_id: str,
     name: str,
@@ -491,8 +499,9 @@ async def create_ad_creative(
     image_hash: str | None = None,
     degrees_of_freedom_spec: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Build a reusable creative, including a replacement with an edited asset_feed_spec and preserved placement customization rules; attach it to an existing ad with update_ad_creative."""
+    """Build a reusable creative, including a replacement with an edited asset_feed_spec and preserved placement customization rules; attach it to an existing ad with update_ad_creative. dry_run returns what would be sent and sends nothing."""
     _refuse_payload_url_logins(
         object_story_spec=object_story_spec, asset_feed_spec=asset_feed_spec,
         degrees_of_freedom_spec=degrees_of_freedom_spec, params=params,
@@ -539,8 +548,9 @@ async def create_ad_creative(
 
 
 @mcp_server.tool()
-async def update_ad_creative(ad_id: str, creative_id: str) -> dict[str, Any]:
-    """Replace the creative attached to an existing ad with a prepared creative_id. For placement image changes, inspect get_creative, upload_creative_asset, and create_ad_creative with the edited asset_feed_spec first, then verify the ad with get_ad."""
+@rehearsable
+async def update_ad_creative(ad_id: str, creative_id: str, dry_run: bool = False) -> dict[str, Any]:
+    """Replace the creative attached to an existing ad with a prepared creative_id. For placement image changes, inspect get_creative, upload_creative_asset, and create_ad_creative with the edited asset_feed_spec first, then verify the ad with get_ad. dry_run returns what would be sent and sends nothing."""
     ad_id = blank_to_none(ad_id)
     creative_id = blank_to_none(creative_id)
     if ad_id is None or creative_id is None:
@@ -553,6 +563,7 @@ async def update_ad_creative(ad_id: str, creative_id: str) -> dict[str, Any]:
         if isinstance(previous_creative, dict)
         else previous_creative
     )
+    attach(previous={"creative_id": previous_creative_id})
     await client.update_object(ad_id, data={"creative": {"creative_id": creative_id}})
     return mutation_response(
         action="update_ad_creative",
@@ -710,16 +721,22 @@ def _legacy_image_file_name(file_path: str, resolved_name: str) -> str:
     return name
 
 
-# Meta keys its adimages answer by the name the file was sent under, which this tool chose on purpose.
+# Meta keys its adimages answer by the name the file was sent under, which this tool chose on purpose;
+# a rehearsal shows that same name (never the path or the contents) as the file name it would send.
 @mcp_server.tool()
-@keeps_call_secrets(SecretArguments(files=("file_path",), keep=(("uploaded", "images", "*keys"),)))
+@keeps_call_secrets(SecretArguments(files=("file_path",), keep=(
+    ("uploaded", "images", "*keys"),
+    ("would_send", "files", "*", "file_name"),
+)))
+@rehearsable
 async def upload_creative_asset(
     account_id: str,
     file_path: str | None = None,
     image_url: str | None = None,
     name: str | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Use this when the user needs an image asset uploaded before creating or updating a creative. Give exactly one of image_url or file_path. file_path is read only from the folder named by the META_UPLOAD_DIR environment variable (a path inside it, or a name relative to it); local files are refused while that variable is unset. Files must be JPG or PNG (.jpg, .jpeg or .png, the types Meta's Ads Guide lists for image ads) and at most 30 MB."""
+    """Use this when the user needs an image asset uploaded before creating or updating a creative. Give exactly one of image_url or file_path. file_path is read only from the folder named by the META_UPLOAD_DIR environment variable (a path inside it, or a name relative to it); local files are refused while that variable is unset. Files must be JPG or PNG (.jpg, .jpeg or .png, the types Meta's Ads Guide lists for image ads) and at most 30 MB. dry_run returns what would be sent and sends nothing."""
     if bool(file_path) == bool(image_url):
         raise ValidationError("Provide exactly one of file_path or image_url.")
     if isinstance(image_url, str):
@@ -1351,6 +1368,7 @@ async def delete_ad_image(
 
 
 @mcp_server.tool()
+@rehearsable
 async def setup_ab_test(
     owner_id: str,
     name: str,
@@ -1363,8 +1381,9 @@ async def setup_ab_test(
     confidence_level: NonBoolFloat | None = None,
     hypothesis: str | None = None,
     params: dict[str, Any] | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Use this when the user explicitly wants to create a Meta split test or ad study object."""
+    """Use this when the user explicitly wants to create a Meta split test or ad study object. dry_run returns what would be sent and sends nothing."""
     payload: dict[str, Any] = {
         "name": name,
         "type": ad_study_type,
@@ -1377,11 +1396,10 @@ async def setup_ab_test(
         "hypothesis": hypothesis or OMIT,
     }
     client = get_graph_api_client()
-    created = await client.create_edge_object(
-        owner_id,
-        "ad_studies",
-        data=merge_graph_payload(payload, params),
-    )
+    data = merge_graph_payload(payload, params)
+    if "daily_budget" in str(data.get("creative_test_config")):
+        attach(money_units=CREATIVE_TEST_BUDGET_UNITS)
+    created = await client.create_edge_object(owner_id, "ad_studies", data=data)
     response = {
         "ok": True,
         "action": "setup_ab_test",
@@ -1564,6 +1582,28 @@ async def _update_creative_labels(
         expected = [*shown_previous, *labels] if read_complete else None
     else:
         expected = labels
+    previous_response = {
+        "name": previous.get("name"),
+        "title": previous.get("title"),
+        "body": previous.get("body"),
+        "status": previous.get("status"),
+        "adlabels": shown_previous,
+    }
+    labels_note: str | None = None
+    if not read_complete:
+        partial = (
+            f"Only the first {ADLABEL_READ_LIMIT} labels could be read"
+            if unread_reason == _MORE_LABELS_THAN_ONE_READ
+            else f"The existing labels could not all be read ({unread_reason})"
+        )
+        labels_note = (
+            f"{partial}, so previous.adlabels is partial"
+            + ("; the add only adds labels, so the full resulting set is not known." if operation == "add" else ".")
+        )
+    # A rehearsal stops at the first change request below; it shows what was read, in the real response's form.
+    attach(previous=previous_response, adlabels_read_complete=read_complete)
+    if labels_note is not None:
+        attach(adlabels_note=labels_note)
     if payload:
         await client.update_object(creative_id, data=payload)
     if operation == "add":
@@ -1583,27 +1623,13 @@ async def _update_creative_labels(
     response = mutation_response(
         action="update_creative",
         target={"creative_id": creative_id},
-        previous={
-            "name": previous.get("name"),
-            "title": previous.get("title"),
-            "body": previous.get("body"),
-            "status": previous.get("status"),
-            "adlabels": shown_previous,
-        },
+        previous=previous_response,
         current={**payload, "adlabels": expected},
     )
     response["adlabels_operation"] = operation
     response["adlabels_read_complete"] = read_complete
-    if not read_complete:
-        partial = (
-            f"Only the first {ADLABEL_READ_LIMIT} labels could be read"
-            if unread_reason == _MORE_LABELS_THAN_ONE_READ
-            else f"The existing labels could not all be read ({unread_reason})"
-        )
-        response["adlabels_note"] = (
-            f"{partial}, so previous.adlabels is partial"
-            + ("; the add only added labels, and the full resulting set is unknown." if operation == "add" else ".")
-        )
+    if labels_note is not None:
+        response["adlabels_note"] = labels_note
     return response
 
 
@@ -1624,6 +1650,13 @@ def _changed_fields(payload: dict[str, Any]) -> str:
 # current is the caller's own change as sent (master's contract), so it is shown as given.
 @mcp_server.tool()
 @keeps_call_secrets(SecretArguments(raw_specs=("object_story_spec", "asset_feed_spec", "params"), keep=(("current",),)))
+@rehearsable(
+    later_requests=(
+        "Only when adlabels_operation is add and other fields are given too, even with the values they already "
+        "have: after this update, a second request, POST <creative_id>/adlabels with the labels to add, follows. "
+        "In every other case this is the only change request."
+    )
+)
 async def update_creative(
     creative_id: str,
     name: str | None = None,
@@ -1635,8 +1668,9 @@ async def update_creative(
     params: dict[str, Any] | None = None,
     adlabels: list[dict[str, str]] | None = None,
     adlabels_operation: str | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Use this when the user already has a creative id and wants to change creative metadata or payload fields. adlabels with adlabels_operation set (replace all labels, the default), add, or remove changes the creative's ad labels; each label is {"name": ...} or {"id": ...}."""
+    """Use this when the user already has a creative id and wants to change creative metadata or payload fields. adlabels with adlabels_operation set (replace all labels, the default), add, or remove changes the creative's ad labels; each label is {"name": ...} or {"id": ...}. dry_run returns what would be sent and sends nothing."""
     _refuse_payload_url_logins(object_story_spec=object_story_spec, asset_feed_spec=asset_feed_spec, params=params)
     if object_story_spec is not None:
         _ensure_v25_creative_payload(object_story_spec)
@@ -1682,24 +1716,36 @@ async def update_creative(
     if labels is not None and operation is not None:
         return await _update_creative_labels(client, creative_id, payload, labels, operation)
     previous = await client.get_object(creative_id, fields=CREATIVE_FIELDS)
+    previous_response = {
+        "name": previous.get("name"),
+        "title": previous.get("title"),
+        "body": previous.get("body"),
+        "status": previous.get("status"),
+    }
+    attach(previous=previous_response)
     await client.update_object(creative_id, data=payload)
     return mutation_response(
         action="update_creative",
         target={"creative_id": creative_id},
-        previous={
-            "name": previous.get("name"),
-            "title": previous.get("title"),
-            "body": previous.get("body"),
-            "status": previous.get("status"),
-        },
+        previous=previous_response,
         current=payload,
     )
 
 
+# Read under a rehearsal only, to show what a delete would remove: a short subset of the
+# fields get_creative requests by default (a creative has no effective_status or parent id there).
+_CREATIVE_DELETE_PREVIEW_FIELDS = ["id", "name", "status"]
+
+
 @mcp_server.tool()
-async def delete_creative(creative_id: str) -> dict[str, Any]:
-    """Use this only when the user explicitly wants to delete a creative instead of leaving it unused."""
+@rehearsable
+async def delete_creative(creative_id: str, dry_run: bool = False) -> dict[str, Any]:
+    """Use this only when the user explicitly wants to delete a creative instead of leaving it unused. dry_run reads the object and deletes nothing."""
     client = get_graph_api_client()
+    if rehearsing():
+        found = await client.get_object(creative_id, fields=_CREATIVE_DELETE_PREVIEW_FIELDS)
+        refuse_read_about_other_object(creative_id, found, read="creative", needed_for="the dry run")
+        attach(previous=found)
     result = await client.delete_object(creative_id)
     return {
         "ok": True,

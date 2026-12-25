@@ -482,6 +482,7 @@ The details are in [docs/reference.md](docs/reference.md):
 - [Change history](docs/reference.md#change-history)
 - [Read-only mode](docs/reference.md#read-only-mode) and [local file uploads](docs/reference.md#local-file-uploads)
 - [Tool markings](docs/reference.md#tool-markings) and [input formats](docs/reference.md#input-formats)
+- [Rehearsing a change](docs/reference.md#rehearsing-a-change) with `dry_run` or `validate_only`
 - [Errors and retries](docs/reference.md#errors-and-retries)
 - [API version 26](docs/reference.md#api-version-26) and [checking fields against Meta's SDK](docs/reference.md#checking-fields-against-metas-sdk)
 
@@ -658,6 +659,7 @@ meta-ads-mcp/
 │   ├── intent_routing.py      # Safety layer for tool search
 │   ├── tool_contracts.py      # Contracts derived from the live tool catalog
 │   ├── tool_annotations.py    # Read-only, destructive and open-world markings for every tool
+│   ├── rehearsal.py           # dry_run: stops change requests before they are sent
 │   ├── schema_audit.py        # Audits field contracts against Meta's SDK schemas
 │   ├── field_reference.py     # Static field reference for campaigns, ad sets, ads
 │   ├── official_parity.py     # Ledger mapping Meta's official tools to these tools
