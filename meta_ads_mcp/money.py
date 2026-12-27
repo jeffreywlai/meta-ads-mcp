@@ -182,6 +182,28 @@ def from_minor_units(
     return float(numeric / (Decimal(10) ** decimal_places))
 
 
+def dry_run_money_units(currency: str | None) -> str:
+    """For a rehearsal: amounts in previous are converted for reading, those in would_send are as Meta takes them.
+
+    currency is None when previous holds no amount, so that the tool did not ask for the currency.
+    """
+    if currency is None:
+        return "amounts in would_send are in the minor units Meta takes: in USD, 12.50 is sent as 1250"
+    if currency_decimal_places(currency) == 0:
+        return f"amounts in previous and would_send are both in whole {currency}"
+    return (
+        f"amounts in previous are in {currency}; amounts in would_send are in the minor units Meta takes, "
+        "so 12.50 is sent as 1250"
+    )
+
+
+# For a rehearsal that sends a creative test's daily budget, which these tools take only in params.
+CREATIVE_TEST_BUDGET_UNITS = (
+    "creative_test_config.daily_budget is sent as given. Meta does not state its unit; create_ab_test "
+    "assumes minor units (cents in USD), as for every other budget"
+)
+
+
 # Currencies Meta has given, by account id, for reads that only show amounts. They can be kept: an
 # ad account keeps one currency for life. Choosing another in Ads Manager closes the account and
 # opens a new one (Meta Business Help Center, article 291404291014138, read 2026-12-24).

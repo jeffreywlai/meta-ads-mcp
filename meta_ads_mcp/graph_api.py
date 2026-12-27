@@ -24,6 +24,7 @@ from .errors import (
     UnsupportedFeatureError,
     ValidationError,
 )
+from .rehearsal import guard as rehearsal_guard
 from .tool_types import (
     FieldList,
     StrictStringList,
@@ -379,6 +380,9 @@ class GraphAPIClient:
         _validate_endpoint(endpoint)
         _reject_method_override(params, "params")
         _reject_method_override(data, "data")
+        # During a rehearsal (a tool called with dry_run=True) a change request stops here,
+        # after the local checks above and before a token is resolved or anything is sent.
+        rehearsal_guard(method, endpoint, params=params, data=data, files=files, base_url=base_url)
         headers = {"User-Agent": USER_AGENT}
         effective_access_token: str | None = None
         if use_auth_header:

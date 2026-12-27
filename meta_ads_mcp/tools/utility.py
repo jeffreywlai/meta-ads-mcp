@@ -490,7 +490,11 @@ INTENT_GUIDE = {
             "create_ad",
         ],
         "avoid_unless_needed": [],
-        "notes": ["Write operations require ads_management-level permissions and should follow discovery or diagnostics reads."],
+        "notes": [
+            "Write operations require ads_management-level permissions and should follow discovery or diagnostics reads.",
+            "Every write tool except the token tools can be rehearsed: dry_run=true returns the request it would send and changes nothing at Meta; create_campaign, create_ad_set, create_ad, update_adset, update_ad and boost_instagram_post take validate_only=true instead, which has Meta check the request without applying it.",
+            "No tool asks for confirmation itself: a delete or an activation without dry_run happens in one call.",
+        ],
     },
     "run_ab_tests_or_lift_studies": {
         "description": "Find, inspect, check eligibility for, create, edit or stop A/B tests (split tests) and conversion lift studies, and read a test's winner or lift.",
@@ -1176,6 +1180,8 @@ async def list_mutation_tools() -> dict[str, object]:
         "safety_notes": [
             "Ask for explicit confirmation before spend-affecting changes.",
             "Read current state first with discovery or diagnostics tools.",
+            "To see a change before making it, call the tool with dry_run=true (validate_only=true on create_campaign, create_ad_set, create_ad, update_adset, update_ad and boost_instagram_post). The token tools have neither.",
+            "No tool asks for confirmation itself: a delete or an activation without dry_run happens in one call.",
             "Token must have ads_management-level permissions.",
         ],
     }

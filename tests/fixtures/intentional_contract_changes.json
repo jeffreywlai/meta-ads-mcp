@@ -409,6 +409,13 @@
       "what_changed": "promoted_object.pixel_id and promoted_object.application_id given as text must now be ASCII digits, checked before the tool starts with a message that names promoted_object.pixel_id or promoted_object.application_id and never repeats the value. Before, the tool's own check accepted any text Python reads as digits, including other scripts' digits, and only on the routes that use them. Numbers and spaces around the id are treated as before. A value there that is neither text nor a whole number (true or false, a fraction, an object or a list) is refused the same way, and a whole number is judged by its digits; a null or missing value is handled as before.",
       "why_better": "The pixel or app id gets the same check as every other id parameter, so a value Meta would not read as an id is refused at once with a clear message.",
       "migration": "Pass the pixel or app id as its digits, for example '1234567890'. Numeric ids need no change."
+    },
+    {
+      "tool": "*",
+      "kind": "behaviour",
+      "what_changed": "A params map that holds a key named dry_run or validate_only is now refused before any request is sent, on every write tool whose params is a map of extra Graph fields. Before, the key was sent to Meta as a field and the change was made for real.",
+      "why_better": "dry_run and validate_only are options of this server's tools, not fields Meta reads. A caller who puts one inside params means to rehearse; sending it on made the real change with no warning. Meta's documentation has no field of either name (validate_only exists only as a value of execution_options, which the tools set themselves).",
+      "migration": "Pass dry_run (or validate_only, on the six tools that have it) as the tool's own argument, not inside params. create_feed_rule and update_feed_rule are not affected: their params is a map of the caller's own data keys."
     }
   ]
 }

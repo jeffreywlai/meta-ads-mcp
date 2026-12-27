@@ -125,6 +125,15 @@ WRITE_SAFETY_BEHAVIOUR = {
 }
 
 
+def test_the_refusal_of_a_rehearsal_option_inside_params_is_declared() -> None:
+    """Not detected automatically: params holding dry_run or validate_only is refused on every write tool."""
+    assert any(
+        entry["tool"] == "*" and entry["kind"] == "behaviour"
+        and all(word in entry["what_changed"] for word in ("params", "dry_run", "validate_only", "refused"))
+        for entry in DECLARED
+    )
+
+
 def test_the_write_safety_behaviour_changes_are_declared() -> None:
     missing = [
         tool

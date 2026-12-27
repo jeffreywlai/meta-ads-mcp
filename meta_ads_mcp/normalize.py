@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .errors import MetaApiError
 from .money import ZERO_DECIMAL_CURRENCIES as ZERO_DECIMAL_CURRENCIES
 from .money import from_minor_units
 from .pagination import extract_paging
@@ -178,6 +179,21 @@ def names_other_object(requested_id: Any, answer: Any, *, key: str = "id") -> bo
         return False
     asked, named = _plain_id(requested_id), _plain_id(answer.get(key))
     return asked is not None and named is not None and asked != named
+
+
+def refuse_read_about_other_object(requested_id: Any, answer: Any, *, read: str, needed_for: str) -> None:
+    """Stop before a write, or a rehearsal of one, that depends on a read whose answer names a different object.
+
+    Only an explicit, readable, different id stops it (names_other_object): the same id as
+    text or a number, act_123 for 123, or an answer with no id passes unchanged.
+    """
+    if names_other_object(requested_id, answer):
+        raise MetaApiError(
+            message=(
+                f"Meta's answer to the read of {read} {requested_id} was about a different object "
+                f"({answer.get('id')}), so it was not used for {needed_for} and nothing was changed."
+            )
+        )
 
 
 _GRAPH_ID_TEXT = re.compile(r"^(?:act_)?[0-9]+(?:_[0-9]+)*$")

@@ -32,6 +32,7 @@ from meta_ads_mcp.normalize import (
     read_collection_page,
     to_int,
 )
+from meta_ads_mcp.rehearsal import attach, rehearsable
 from meta_ads_mcp.schemas import analysis_response, creation_response, mutation_response
 # The one rule for a Graph id read from Meta, shared with the catalog access tools.
 from meta_ads_mcp.tools.business_access import _row_identity as graph_id
@@ -1579,6 +1580,7 @@ async def _read_with_optional_fields(
 
 @mcp_server.tool()
 @_secrets_masked
+@rehearsable
 async def create_product_feed(
     catalog_id: str,
     name: str,
@@ -1597,8 +1599,9 @@ async def create_product_feed(
     primary_feed_ids: StringList | None = None,
     override_type: str | None = None,
     override_value: str | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Register a data feed on a product catalog. schedule {url, interval HOURLY|DAILY|WEEKLY|MONTHLY, hour, ...} fetches the file on a timer and replaces items; update_schedule only adds or updates items. Omit both to upload manually. feed_type sets the item type (PRODUCTS by default; HOTEL, FLIGHT, DESTINATION, HOME_LISTING, VEHICLES, MEDIA_TITLE and others). Parsing: delimiter (COMMA, TAB, BAR, TILDE, SEMICOLON, AUTODETECT, or the character), encoding (UTF8, LATIN1, UTF16LE, ...), quoted_fields_mode (ON, OFF, AUTODETECT). deletion_enabled=true removes items missing from a later file and cannot be turned off afterwards. A supplementary feed (ingestion_source_type=supplementary_feed) names its primary_feed_ids and may set override_type (LANGUAGE, COUNTRY, ...) and override_value."""
+    """Register a data feed on a product catalog. schedule {url, interval HOURLY|DAILY|WEEKLY|MONTHLY, hour, ...} fetches the file on a timer and replaces items; update_schedule only adds or updates items. Omit both to upload manually. feed_type sets the item type (PRODUCTS by default; HOTEL, FLIGHT, DESTINATION, HOME_LISTING, VEHICLES, MEDIA_TITLE and others). Parsing: delimiter (COMMA, TAB, BAR, TILDE, SEMICOLON, AUTODETECT, or the character), encoding (UTF8, LATIN1, UTF16LE, ...), quoted_fields_mode (ON, OFF, AUTODETECT). deletion_enabled=true removes items missing from a later file and cannot be turned off afterwards. A supplementary feed (ingestion_source_type=supplementary_feed) names its primary_feed_ids and may set override_type (LANGUAGE, COUNTRY, ...) and override_value. dry_run returns what would be sent and sends nothing."""
     catalog_id = _require_id(catalog_id, "catalog_id")
     feed_name = blank_to_none(name)
     if feed_name is None:
@@ -1637,6 +1640,7 @@ async def create_product_feed(
 
 @mcp_server.tool()
 @_secrets_masked
+@rehearsable
 async def update_product_feed(
     feed_id: str,
     name: str | None = None,
@@ -1648,8 +1652,9 @@ async def update_product_feed(
     encoding: str | None = None,
     quoted_fields_mode: str | None = None,
     deletion_enabled: bool | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Edit a product catalog data feed's name, default currency, parsing options (delimiter, encoding, quoted_fields_mode, with the values create_product_feed takes), deletion_enabled, or fetch schedules, returning before and after. schedule replaces the timed full fetch, update_schedule the timed add-or-update fetch. A schedule cannot be removed or paused here: Meta's public API documents no way to clear one, so to stop timed fetches the only documented route is delete_product_feed, which also removes the feed. deletion_enabled cannot be turned off once on."""
+    """Edit a product catalog data feed's name, default currency, parsing options (delimiter, encoding, quoted_fields_mode, with the values create_product_feed takes), deletion_enabled, or fetch schedules, returning before and after. schedule replaces the timed full fetch, update_schedule the timed add-or-update fetch. A schedule cannot be removed or paused here: Meta's public API documents no way to clear one, so to stop timed fetches the only documented route is delete_product_feed, which also removes the feed. deletion_enabled cannot be turned off once on. dry_run returns what would be sent and sends nothing."""
     feed_id = _require_id(feed_id, "feed_id")
     payload: dict[str, Any] = {
         "name": OMIT,
@@ -1680,7 +1685,6 @@ async def update_product_feed(
         raise ValidationError(
             "deletion_enabled is on for this feed and cannot be turned off once enabled; nothing was changed."
         )
-    await client.update_object(feed_id, data=data)
     unavailable: dict[str, str] = {}
     for key in data:
         if key not in FEED_READABLE_FIELDS:
@@ -1691,10 +1695,14 @@ async def update_product_feed(
         schedule_value = data.get(key) if isinstance(data.get(key), dict) else _json_object(data.get(key))
         if schedule_value is not None and "password" in schedule_value:
             unavailable[f"{key}.password"] = "schedule passwords are never shown in responses"
+    previous_values = {key: previous[key] for key in data if key in FEED_READABLE_FIELDS and key in previous}
+    # Under dry_run, the values read and the changes whose prior value is not shown.
+    attach(previous=previous_values, previous_unavailable=unavailable)
+    await client.update_object(feed_id, data=data)
     response = mutation_response(
         action="update_product_feed",
         target={"feed_id": feed_id},
-        previous={key: previous[key] for key in data if key in FEED_READABLE_FIELDS and key in previous},
+        previous=previous_values,
         current=data,
     )
     response["previous_unavailable"] = unavailable
@@ -1703,11 +1711,13 @@ async def update_product_feed(
 
 @mcp_server.tool()
 @_secrets_masked
-async def delete_product_feed(feed_id: str) -> dict[str, Any]:
-    """Use only on an explicit request to delete a product catalog data feed and its schedule. Products the feed supplied are removed from the catalog afterwards unless another source also supplies them, and ads using them stop. Returns the feed's prior settings."""
+@rehearsable
+async def delete_product_feed(feed_id: str, dry_run: bool = False) -> dict[str, Any]:
+    """Use only on an explicit request to delete a product catalog data feed and its schedule. Products the feed supplied are removed from the catalog afterwards unless another source also supplies them, and ads using them stop. Returns the feed's prior settings. dry_run reads the object and deletes nothing."""
     feed_id = _require_id(feed_id, "feed_id")
     client = _client()
     previous = await client.get_object(feed_id, fields=FEED_FIELDS)
+    attach(previous=previous)
     result = await client.delete_object(feed_id)
     return mutation_response(
         action="delete_product_feed",
@@ -1903,13 +1913,15 @@ async def list_feed_rules(
 @mcp_server.tool()
 # params is a data map here (value_mapping_rule keys are product values), not field names.
 @_secrets_masked(credential_paths=_ARGUMENTS_ONLY)
+@rehearsable(params_are_data=True)
 async def create_feed_rule(
     feed_id: str,
     attribute: str,
     rule_type: str,
     params: dict[str, Any],
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Add a rule to a product catalog data feed. rule_type and params: mapping_rule {map_from}, value_mapping_rule {old: new} (max 10), letter_case_rule {type}, regex_replace_rule {regex}, fallback_rule {user_default_value}. One rule per attribute and rule_type."""
+    """Add a rule to a product catalog data feed. rule_type and params: mapping_rule {map_from}, value_mapping_rule {old: new} (max 10), letter_case_rule {type}, regex_replace_rule {regex}, fallback_rule {user_default_value}. One rule per attribute and rule_type. dry_run returns what would be sent and sends nothing."""
     feed_id = _require_id(feed_id, "feed_id")
     attribute_name = _require_id(attribute, "attribute")
     normalized_type = rule_type.strip().lower() if isinstance(rule_type, str) else ""
@@ -1997,14 +2009,22 @@ RULE_DELETE_RETIRED = (
 def _is_retired_endpoint(error: MetaApiError) -> bool:
     return error.code == 100 and "deprecated platform api endpoint" in (error.message or "").lower()
 
+RULE_DELETE_MAY_BE_REFUSED = (
+    "Meta's live API has answered that deleting a feed rule is retired, so the real call is likely to be "
+    "refused and leave the rule in place."
+)
+
 
 @mcp_server.tool()
 @_secrets_masked
-async def delete_feed_rule(rule_id: str) -> dict[str, Any]:
-    """Use only on an explicit request to delete one product catalog feed rule. The feed and its products are unaffected; later uploads are no longer transformed by the rule. Returns the rule as it was. Meta's live API has answered that this delete is retired; when it does, the rule is not deleted and the error says what to do."""
+@rehearsable
+async def delete_feed_rule(rule_id: str, dry_run: bool = False) -> dict[str, Any]:
+    """Use only on an explicit request to delete one product catalog feed rule. The feed and its products are unaffected; later uploads are no longer transformed by the rule. Returns the rule as it was. Meta's live API has answered that this delete is retired; when it does, the rule is not deleted and the error says what to do. dry_run reads the object and deletes nothing."""
     rule_id = _require_id(rule_id, "rule_id")
     client = _client()
     previous = await client.get_object(rule_id, fields=RULE_FIELDS)
+    # A rehearsal cannot know whether Meta will accept the delete, so it passes on what is known.
+    attach(previous=previous, warning=RULE_DELETE_MAY_BE_REFUSED)
     try:
         result = await client.delete_object(rule_id)
     except MetaApiError as error:
@@ -2696,15 +2716,21 @@ def _with_completeness(response: dict[str, Any], complete: bool, gaps: list[str]
 
 @mcp_server.tool()
 @_secrets_masked
+@rehearsable
 async def connect_catalog_event_source(
     catalog_id: str,
     event_source_id: str,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Connect a pixel or app to a Meta product catalog so its catalog events can match items. Returns the connected sources before and after; an already connected source is left as is."""
+    """Connect a pixel or app to a Meta product catalog so its catalog events can match items. Returns the connected sources before and after; an already connected source is left as is. dry_run returns what would be sent and sends nothing."""
     catalog_id = _require_id(catalog_id, "catalog_id")
     event_source_id = _require_id(event_source_id, "event_source_id")
     client = _client()
     _, before, complete, gaps = await _connection_state(client, catalog_id)
+    # Under dry_run, the connected sources read and whether that list is complete.
+    attach(
+        previous={"connected_event_source_ids": before}, previous_complete=complete, missing_signals=list(gaps),
+    )
     target = {"catalog_id": catalog_id, "event_source_id": event_source_id}
     if event_source_id in before:
         return _with_completeness(mutation_response(
@@ -2731,16 +2757,25 @@ async def connect_catalog_event_source(
 
 @mcp_server.tool()
 @_secrets_masked
+@rehearsable
 async def disconnect_catalog_event_source(
     catalog_id: str,
     event_source_id: str,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Use only on an explicit request to disconnect a pixel or app from a Meta product catalog; catalog ads stop using its events. Returns the source and the connected list before and after."""
+    """Use only on an explicit request to disconnect a pixel or app from a Meta product catalog; catalog ads stop using its events. Returns the source and the connected list before and after. dry_run returns what would be sent and sends nothing."""
     catalog_id = _require_id(catalog_id, "catalog_id")
     event_source_id = _require_id(event_source_id, "event_source_id")
     client = _client()
     sources, before, complete, gaps = await _connection_state(client, catalog_id)
     source = next((s for s in sources if _row_id(s) == event_source_id), None)
+    # Under dry_run, the connected sources read, the source that would be disconnected (None
+    # when it was not among them), and whether that list is complete.
+    attach(
+        previous={"connected_event_source_ids": before, "event_source": source},
+        previous_complete=complete,
+        missing_signals=list(gaps),
+    )
     if source is None and complete:
         raise ValidationError(
             # The ids are not repeated: event_source_id is not checked as an id before this point.
